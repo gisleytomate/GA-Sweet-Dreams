@@ -65,26 +65,27 @@
 
         
         
-        <!-- Código QR del producto -->
-         <div class="text-center my-4">
-            <h3>Código QR del producto</h3>
-            
-            <p>
-                Escanea este código para consultar
-                la ficha actualizada del postre.
-            </p>
-            
-            <img
-            src="{{ url_for('qr_producto', id=producto._id) }}"
-            alt="Código QR de {{ producto.nombre }}"
-            class="img-fluid"
-            style="width: 220px; height: 220px;"
-            >
-            
-            <p class="text-muted mt-2">
-                G&A Sweet Dreams
-            </p>
-         </div>
+       
+<!-- Código QR del producto -->
+<div class="text-center my-4 d-none d-md-block">
+    <h3>Código QR del producto</h3>
+
+    <p>
+        Escanea este código para consultar
+        la ficha actualizada del postre.
+    </p>
+
+    <img
+        src="{{ url_for('qr_producto', id=producto._id) }}"
+        alt="Código QR de {{ producto.nombre }}"
+        class="img-fluid"
+        style="width: 220px; height: 220px;"
+    >
+
+    <p class="text-muted mt-2">
+        G&A Sweet Dreams
+    </p>
+</div>
 
 
 <div class="text-center mt-4">
