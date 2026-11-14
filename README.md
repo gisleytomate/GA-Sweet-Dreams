@@ -1,15 +1,14 @@
-
 # 🍰 G&A Sweet Dreams
 
-## Sistema de gestión de productos de pastelería
+## Sistema web de gestión de pastelería con reservas temporales y códigos QR
 
-G&A Sweet Dreams es una aplicación web desarrollada con Python, Flask y MongoDB que permite administrar un catálogo de productos de pastelería mediante operaciones CRUD.
+G&A Sweet Dreams es una aplicación web desarrollada con Python, Flask y MongoDB Atlas que permite administrar productos de pastelería, consultar un catálogo, realizar reservas temporales, gestionar un carrito de compras y acceder a las fichas de los productos mediante códigos QR.
 
-El sistema cuenta con una interfaz elegante en tonos rosa y dorado, diseñada para facilitar el registro, la consulta, la edición y la eliminación de productos.
+La aplicación cuenta con una interfaz en tonos rosa y dorado, diseñada para facilitar la navegación y la administración de productos.
 
 ## Objetivo
 
-Desarrollar una aplicación web funcional que implemente operaciones CRUD y una API REST utilizando Flask y MongoDB, con publicación del código en GitHub y despliegue en Render.
+Desarrollar e implementar una aplicación web que integre operaciones CRUD, una API REST, control de inventario, reservas temporales de productos y generación de códigos QR, utilizando Flask y MongoDB Atlas, con control de versiones en GitHub y despliegue en Render.
 
 ## Tecnologías utilizadas
 
@@ -20,31 +19,83 @@ Desarrollar una aplicación web funcional que implemente operaciones CRUD y una 
 - HTML5
 - CSS3
 - Bootstrap 5
+- JavaScript
+- Librería qrcode
+- Pillow
 - Git y GitHub
 - Render
 - Gunicorn
 
 ## Funcionalidades principales
 
-El sistema permite:
+### 1. Administración de productos (CRUD)
 
-1. Registrar nuevos productos de pastelería.
-2. Consultar los productos registrados.
-3. Editar la información de un producto.
-4. Eliminar productos del catálogo.
-5. Consultar y administrar productos mediante una API JSON.
+El sistema permite registrar, consultar, editar y eliminar productos de pastelería, así como administrar sus datos y existencias.
+
+### 2. Catálogo de productos
+
+Los clientes pueden consultar los productos disponibles, sus precios y su información.
+
+### 3. Carrito de compras
+
+Permite agregar productos, modificar cantidades, eliminar artículos y consultar el importe de la compra.
+
+### 4. Reservas temporales
+
+El sistema permite reservar productos durante 5 minutos.
+
+Durante ese periodo:
+
+- Se muestra un contador regresivo.
+- Las unidades reservadas dejan de estar disponibles para otros clientes.
+- Las reservas se almacenan en MongoDB.
+- El cliente puede cancelar su reserva.
+- Si el tiempo termina, las unidades se liberan.
+- Si el cliente confirma la compra, las existencias se descuentan definitivamente.
+
+### 5. Control de inventario
+
+El sistema calcula las unidades disponibles considerando las existencias y las reservas activas.
+
+Esto permite evitar que se ofrezcan unidades que ya están apartadas.
+
+### 6. Códigos QR
+
+Cada producto dispone de una ficha pública y un código QR.
+
+Al escanearlo desde un celular, el usuario puede consultar:
+
+- Nombre del producto.
+- Categoría.
+- Descripción.
+- Precio.
+- Unidades disponibles.
+
+El código QR dirige a la aplicación publicada en Render y permite consultar la información actualizada del producto.
+
+### 7. API REST
+
+La aplicación incluye una API JSON para consultar y administrar productos.
+
+### 8. Panel de administración
+
+Permite gestionar los productos del catálogo mediante las funciones administrativas implementadas en el sistema.
 
 ## Información de los productos
 
-Cada producto contiene tres campos principales:
+Los productos incluyen datos como:
 
 | Campo | Descripción |
 |---|---|
 | nombre | Nombre del producto |
 | categoria | Tipo de postre |
-| estado | Disponibilidad del producto |
+| descripcion | Información del producto |
+| estado | Estado del producto |
+| precio_centavos | Precio almacenado en centavos |
+| existencias | Cantidad registrada en inventario |
+| reservadas | Unidades apartadas temporalmente |
 
-### Categorías disponibles
+### Categorías
 
 - Pasteles
 - Cupcakes
@@ -53,7 +104,7 @@ Cada producto contiene tres campos principales:
 - Macarons
 - Postres especiales
 
-### Estados disponibles
+### Estados
 
 - Disponible
 - Agotado
@@ -61,20 +112,21 @@ Cada producto contiene tres campos principales:
 
 ## Base de datos
 
-El proyecto utiliza MongoDB Atlas.
+El proyecto utiliza MongoDB Atlas como base de datos NoSQL.
 
-- Base de datos: `ga_sweet_dreams`
-- Colección: `productos`
+La aplicación almacena información de los productos y de las reservas necesarias para controlar las existencias.
 
-MongoDB asigna automáticamente un identificador único a cada producto.
+Para las pruebas se utilizó una base de datos independiente, evitando modificar los productos e inventarios del entorno principal.
+
+La conexión se configura mediante la variable de entorno `MONGO_URI`.
 
 ## API REST
 
-La aplicación incluye los siguientes endpoints:
+Entre los endpoints documentados del sistema se encuentran:
 
 | Método | Endpoint | Función |
 |---|---|---|
-| GET | `/api/productos` | Consultar todos los productos |
+| GET | `/api/productos` | Consultar productos |
 | GET | `/api/productos/<id>` | Consultar un producto |
 | POST | `/api/productos` | Registrar un producto |
 | PUT | `/api/productos/<id>` | Actualizar un producto |
@@ -90,12 +142,21 @@ La aplicación incluye los siguientes endpoints:
 }
 ```
 
+## Fichas públicas y códigos QR
+
+| Ruta | Función |
+|---|---|
+| `/ficha/<id>` | Mostrar la ficha pública del producto |
+| `/qr/producto/<id>` | Generar el código QR del producto |
+
+El código QR contiene una dirección pública de Render, por lo que puede utilizarse desde otros dispositivos con conexión a internet.
+
 ## Instalación local
 
 ### 1. Clonar el repositorio
 
 ```bash
-git clone https://github.com/gisleytomate/GA-Sweet-Dreams.git
+git clone -b proyecto-final-qr https://github.com/gisleytomate/GA-Sweet-Dreams.git
 cd GA-Sweet-Dreams
 ```
 
@@ -111,17 +172,17 @@ En Windows, activar el entorno:
 .\.venv\Scripts\Activate.ps1
 ```
 
-### 3. Instalar dependencias
+### 3. Instalar las dependencias
 
 ```bash
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 ```
 
-### 4. Configurar MongoDB
+### 4. Configurar MongoDB Atlas
 
-Crear la variable de entorno `MONGO_URI` con una cadena de conexión válida de MongoDB Atlas.
+Crear la variable de entorno `MONGO_URI` con una cadena de conexión válida.
 
-No incluir contraseñas ni credenciales en el repositorio.
+No publicar contraseñas, claves ni archivos con credenciales privadas en GitHub.
 
 ### 5. Ejecutar la aplicación
 
@@ -131,31 +192,55 @@ python app.py
 
 Abrir en el navegador:
 
-http://127.0.0.1:5000
+`http://127.0.0.1:5000`
 
 ## Publicación
 
-El código fuente está alojado en GitHub y la aplicación se encuentra desplegada en Render mediante un servicio web de Python.
+**Repositorio GitHub:**
 
-La conexión con MongoDB Atlas se configura utilizando la variable de entorno `MONGO_URI`.
+https://github.com/gisleytomate/GA-Sweet-Dreams
+
+**Rama del proyecto final:**
+
+`proyecto-final-qr`
+
+**Aplicación publicada en Render:**
+
+https://ga-sweet-dreams-2.onrender.com
+
+La aplicación utiliza MongoDB Atlas y se encuentra publicada como servicio web en Render.
 
 ## Pruebas realizadas
 
-Se comprobaron satisfactoriamente:
+Durante el desarrollo se realizaron pruebas de:
 
-- Registro de productos.
+- Operaciones CRUD.
 - Consulta del catálogo.
-- Edición de productos.
-- Eliminación de productos.
-- API JSON con GET, POST, PUT y DELETE.
+- API JSON.
 - Conexión con MongoDB Atlas.
-- Publicación en GitHub.
-- Funcionamiento de la aplicación en Render.
+- Carrito de compras.
+- Reserva temporal de productos.
+- Descuento de unidades disponibles durante una reserva.
+- Cancelación de reservas y recuperación de existencias.
+- Vencimiento automático después de 5 minutos.
+- Confirmación de compra y actualización del inventario.
+- Generación de códigos QR.
+- Acceso a las fichas mediante un celular.
+- Publicación de la aplicación en Render.
+- Sincronización del código con GitHub.
+
+También se contemplaron pruebas de acceso a productos inexistentes y de reservas simultáneas entre clientes.
+
+## Control de versiones
+
+El proyecto utiliza Git y GitHub para registrar los cambios realizados durante el desarrollo.
+
+La versión final con códigos QR se encuentra en la rama `proyecto-final-qr`.
 
 ## Conclusión
 
-G&A Sweet Dreams demuestra la integración de una aplicación web Flask con una base de datos NoSQL. El proyecto permite administrar productos de pastelería mediante una interfaz gráfica y una API REST, aplicando conocimientos de programación web, bases de datos, control de versiones y despliegue en la nube.
+G&A Sweet Dreams integra una aplicación web de pastelería con una base de datos NoSQL, un sistema de administración de productos, carrito de compras, reservas temporales y códigos QR.
 
-## Repositorio
+El proyecto permite aplicar conocimientos de desarrollo web, bases de datos, validación de existencias, control de versiones y despliegue de aplicaciones en la nube.
 
-https://github.com/gisleytomate/GA-Sweet-Dreams
+La incorporación de reservas temporales y códigos QR amplía las funciones del CRUD original y permite consultar información actualizada de los productos desde diferentes dispositivos.
