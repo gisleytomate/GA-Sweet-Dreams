@@ -703,15 +703,19 @@ def ver_carrito():
         except (ValueError, TypeError):
             continue
 
+      
     return render_template(
-    "carrito.html",
-    productos_carrito=productos_carrito,
-    total_centavos=total_centavos,
-    vencimientos={
-        id_producto: fecha.isoformat()
-        for id_producto, fecha in vencimientos.items()
-    }
-)
+        "carrito.html",
+        productos_carrito=productos_carrito,
+        total_centavos=total_centavos,
+        vencimientos={
+            id_producto: fecha.isoformat()
+            for id_producto, fecha in vencimientos.items()
+        }
+    )
+
+
+    
 
 
 

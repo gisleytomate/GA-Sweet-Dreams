@@ -109,17 +109,18 @@
 
                     <div class="sweet-product-image">
                         {% if producto.imagen %}
-                        <img
-                        src="{{ url_for('static', filename='uploads/' ~ producto.imagen) }}"
-                        alt="Fotografía de {{ producto.nombre }}"
-                        loading="lazy">
-                        {% else %}
-                        
-                        <img
-                        src="{{ url_for('static', filename='imagenes/' ~ imagen) }}"
-                        alt="Imagen ilustrativa de {{ producto.categoria }}"
-                        loading="lazy">
-                        {% endif %}
+<img
+    src="{{ url_for('static', filename='uploads/' ~ producto.imagen) }}"
+    alt="Fotografía de {{ producto.nombre }}"
+    loading="lazy"
+    data-fallback="{{ url_for('static', filename='imagenes/' ~ imagen) }}"
+onerror="this.onerror=null; this.src=this.dataset.fallback;">
+{% else %}
+<img
+    src="{{ url_for('static', filename='imagenes/' ~ imagen) }}"
+    alt="Imagen ilustrativa de {{ producto.categoria }}"
+    loading="lazy">
+{% endif %}
 
 
                         <span class="sweet-product-category">
