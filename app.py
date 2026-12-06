@@ -66,7 +66,7 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
 
 @app.after_request
 def no_cache_cliente(respuesta):
-    if not es_business(request) and request.endpoint != "static":
+    if request.endpoint != "static":
         respuesta.headers["Cache-Control"] = "no-store"
     return respuesta
 
@@ -158,6 +158,12 @@ def verificar_csrf():
     rutas_cliente = {"inicio", "catalogo", "agregar_carrito", "actualizar_carrito", "vaciar_carrito", "ver_carrito", "checkout", "finalizar_pedido", "mis_pedidos"}
     if request.endpoint in rutas_cliente and session.get("rol") != "cliente":
         session["rol"] = "cliente"
+    if es_business(request) and session.get("rol") == "empleado":
+        empleado = empleado_actual()
+        if not empleado:
+            session.clear()
+            return redirect(url_for("login", rol="empleado"))
+        session["puesto"] = empleado["puesto"]
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
 
         if request.path.startswith("/api/") and not session.get("es_admin"):
@@ -211,7 +217,7 @@ def login():
     if rol not in ("admin", "empleado"):
         abort(404)
     if rol == "empleado" and session.get("rol") == "empleado":
-        return redirect(url_for("panel_empleado"))
+        return redirect(url_for("portal_reparto" if session.get("puesto") == "repartidor" else "panel_empleado"))
     if rol == "admin" and session.get("es_admin"):
         return redirect(url_for("administracion"))
 
@@ -221,6 +227,13 @@ def login():
         usuario = request.form.get("usuario", "").strip()
         contrasena = request.form.get("contrasena", "")
 
+        if rol == "empleado":
+            empleado = empleados.find_one({"correo": usuario.lower(), "activo": True})
+            if empleado and check_password_hash(empleado["password_hash"], contrasena):
+                session.clear()
+                session.update(rol="empleado", empleado_id=str(empleado["_id"]), usuario=empleado["correo"], puesto=empleado["puesto"], version_empleado=empleado.get("version", 0))
+                return redirect(url_for("portal_reparto" if empleado["puesto"] == "repartidor" else "panel_empleado"))
+            return render_template("login.html", error="Usuario o contraseña incorrectos.", rol=rol)
         usuario_config = ADMIN_USUARIO if rol == "admin" else os.environ.get("EMPLEADO_USUARIO")
         hash_config = ADMIN_PASSWORD_HASH if rol == "admin" else os.environ.get("EMPLEADO_PASSWORD_HASH")
         usuario_valido = (
@@ -280,6 +293,70 @@ productos = base_datos["productos"]
 pedidos = base_datos["pedidos"]
 cuentas_clientes = base_datos["clientes"]
 config_envios = base_datos["configuracion"]
+empleados = base_datos["empleados"]
+
+def empleado_actual():
+    try:
+        return empleados.find_one({"_id": ObjectId(session.get("empleado_id", "")), "activo": True, "version": session.get("version_empleado", -1)})
+    except (InvalidId, TypeError):
+        return None
+
+def puesto_requerido(puesto):
+    def decorador(funcion):
+        @wraps(funcion)
+        def protegida(*args, **kwargs):
+            if session.get("rol") != "empleado":
+                return redirect(url_for("login", rol="empleado"))
+            e = empleado_actual()
+            if not e or e["puesto"] != puesto:
+                abort(403)
+            return funcion(*args, **kwargs)
+        return protegida
+    return decorador
+
+@app.route("/business/empleados", methods=["GET", "POST"])
+@administrador_requerido
+def gestionar_empleados():
+    if request.method == "POST":
+        nombre = request.form.get("nombre", "").strip()
+        correo = request.form.get("correo", "").strip().lower()
+        telefono = request.form.get("telefono", "").strip()
+        puesto = request.form.get("puesto")
+        clave = request.form.get("contrasena", "")
+        identificador = request.form.get("id", "")
+        if not (2 <= len(nombre) <= 100 and len(correo) <= 254 and re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", correo) and 7 <= len(telefono) <= 25 and puesto in ("cajero", "repartidor") and (8 <= len(clave) <= 128 or (identificador and not clave))):
+            flash("Revisa los datos. La contraseña nueva debe tener entre 8 y 128 caracteres.", "danger")
+        else:
+            datos = dict(nombre=nombre, correo=correo, telefono=telefono, puesto=puesto, actualizado=datetime.now(timezone.utc))
+            if clave: datos["password_hash"] = generate_password_hash(clave)
+            try:
+                empleados.create_index("correo", unique=True)
+                if identificador:
+                    resultado = empleados.update_one({"_id": ObjectId(identificador)}, {"$set": datos, "$inc": {"version": 1}})
+                    if not resultado.matched_count: abort(404)
+                else:
+                    oid = ObjectId()
+                    empleados.insert_one(dict(datos, _id=oid, numero="EMP-"+str(oid).upper(), activo=True, version=0, creado=datetime.now(timezone.utc)))
+                flash("Empleado guardado correctamente.", "success")
+            except DuplicateKeyError:
+                flash("Ese correo ya está registrado.", "danger")
+            except (InvalidId, TypeError):
+                abort(400)
+        return redirect(url_for("gestionar_empleados"))
+    lista = list(empleados.find({}, {"password_hash": 0}).sort("nombre", 1))
+    return render_template("empleados_admin.html", empleados=lista)
+
+@app.post("/business/empleados/<id>/estado")
+@administrador_requerido
+def estado_empleado(id):
+    try: oid = ObjectId(id)
+    except InvalidId: abort(404)
+    activo = request.form.get("activo")
+    if activo not in ("0", "1"): abort(400)
+    resultado = empleados.update_one({"_id": oid}, {"$set": {"activo": activo == "1", "actualizado": datetime.now(timezone.utc)}, "$inc": {"version": 1}})
+    if not resultado.matched_count: abort(404)
+    flash("Estado de la cuenta actualizado.", "success")
+    return redirect(url_for("gestionar_empleados"))
 
 def tarifas_envio():
     return config_envios.find_one({"_id": "envios"}) or {"tarifa": 4000, "minimo": 50000, "gratis": True}
@@ -445,9 +522,9 @@ def business():
     return render_template('acceso.html')
 
 @app.route('/business/reparto')
+@puesto_requerido("repartidor")
 def portal_reparto():
-    # No habilitar acceso hasta contar con cuentas y permisos individuales.
-    abort(404, description='El portal de reparto se habilitará en una fase posterior.')
+    return render_template("repartidor.html", empleado=empleado_actual())
 
 @app.route("/cliente", methods=["POST"])
 def entrar_cliente():
@@ -456,6 +533,7 @@ def entrar_cliente():
 
 @app.route("/empleado")
 @app.route("/business/caja")
+@puesto_requerido("cajero")
 def panel_empleado():
     if session.get("rol") != "empleado":
         return redirect(url_for("login", rol="empleado"))
@@ -1242,16 +1320,18 @@ def qr_pedido(id, token):
     return respuesta
 
 @app.route("/empleado/consultar", methods=["POST"])
+@puesto_requerido("cajero")
 def consultar_pase():
     if session.get("rol") != "empleado":
         abort(403)
     codigo = request.form.get("codigo", "").strip().removeprefix("GA:")
     pedido = pedidos.find_one({"qr_token": codigo}) if 40 <= len(codigo) <= 50 else None
-    if not pedido:
-        return render_template("empleado.html", pedido=None, aviso="Código inexistente o inválido.")
+    if not pedido or pedido.get("modalidad", "tienda") != "tienda":
+        return render_template("empleado.html", pedido=None, aviso="Código inválido o pedido no disponible en caja.")
     return render_template("empleado.html", pedido=actualizar_vencimiento(pedido))
 
 @app.route("/empleado/entregar", methods=["POST"])
+@puesto_requerido("cajero")
 def entregar_pase():
     if session.get("rol") != "empleado":
         abort(403)
@@ -1259,6 +1339,7 @@ def entregar_pase():
     pedido = pedidos.find_one({"qr_token": codigo})
     if not pedido:
         abort(404)
+    if pedido.get("modalidad", "tienda") != "tienda": abort(403)
     pedido = actualizar_vencimiento(pedido)
     if pedido.get("pase_estado") != "ACTIVO" or pedido["estado"] != "Aceptado":
         return render_template("empleado.html", pedido=pedido, aviso="El pedido no está habilitado para entrega.")
@@ -1277,7 +1358,7 @@ def entregar_pase():
     else:
         abort(400)
     ahora = datetime.now(timezone.utc)
-    resultado = pedidos.update_one({"_id": pedido["_id"], "pase_estado": "ACTIVO", "estado": "Aceptado", "pase_vence": {"$gt": ahora}}, {"$set": {"pase_estado": "UTILIZADO", "estado": "Entregado", "fecha_actualizacion": ahora, "fecha_validacion": ahora, "pago": {"metodo": metodo, "total_centavos": total, "recibido_centavos": recibido, "cambio_centavos": recibido-total, "empleado": session.get("usuario"), "fecha": ahora}}})
+    resultado = pedidos.update_one({"_id": pedido["_id"], "pase_estado": "ACTIVO", "estado": "Aceptado", "pase_vence": {"$gt": ahora}}, {"$set": {"pase_estado": "UTILIZADO", "estado": "Entregado", "fecha_actualizacion": ahora, "fecha_validacion": ahora, "pago": {"metodo": metodo, "total_centavos": total, "recibido_centavos": recibido, "cambio_centavos": recibido-total, "empleado": session.get("usuario"), "empleado_id": session.get("empleado_id"), "fecha": ahora}}})
     return render_template("empleado.html", pedido=actualizar_vencimiento(pedidos.find_one({"_id": pedido["_id"]})), aviso="Pago y entrega registrados." if resultado.modified_count else "No se registró: el estado del pedido cambió.")
 
 @app.after_request

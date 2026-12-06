@@ -50,14 +50,14 @@ Acceso de {{ "administrador" if rol == "admin" else "empleado" }} | G&A Sweet Dr
 
                             <label for="usuario"
                                    class="form-label">
-                                Usuario
+                                {{ "Usuario" if rol == "admin" else "Correo electrónico" }}
                             </label>
 
                             <input type="text"
                                    class="form-control"
                                    id="usuario"
                                    name="usuario"
-                                   placeholder="Ingresa tu usuario"
+                                   placeholder="{{ 'Ingresa tu usuario' if rol == 'admin' else 'empleado@ejemplo.com' }}"
                                    autocomplete="username"
                                    required>
 

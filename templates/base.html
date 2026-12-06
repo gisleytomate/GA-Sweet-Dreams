@@ -26,7 +26,7 @@
     <link rel="stylesheet"
           href="{{ url_for('static', filename='estilos.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='sweet-experience.css') }}">
-</head>
+{% if portal_business %}<link rel="stylesheet" href="{{ url_for('static', filename='business.css') }}">{% endif %}</head>
 
 <body class="sweet-body{% if portal_business %} business-body{% endif %}">
 {% if portal_business %}<style>.business-body .sweet-navbar{background:#30242b!important}.business-body .sweet-navbar .nav-link,.business-body .sweet-brand,.business-body .sweet-brand span{color:#f3dfb5!important}.business-body .sweet-announcement{background:#30242b;color:#e5c68b}.business-body .navbar-toggler{background:#fff}</style>{% endif %}
@@ -74,9 +74,9 @@
                     {% elif session.get('es_admin') %}
                     <li class="nav-item"><a class="nav-link" href="{{ url_for('administracion') }}">Productos</a></li>
                     <li class="nav-item"><a class="nav-link" href="{{ url_for('administrar_pedidos') }}">Pedidos</a></li>
-                    <li class="nav-item"><a class="nav-link" href="{{ url_for('administrar_envios') }}">Envíos</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('administrar_envios') }}">Envíos</a></li><li class="nav-item"><a class="nav-link" href="{{ url_for('gestionar_empleados') }}">Empleados</a></li>
                     {% elif session.get('rol') == 'empleado' %}
-                    <li class="nav-item"><a class="nav-link" href="{{ url_for('panel_empleado') }}">Panel de empleado</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('portal_reparto' if session.get('puesto') == 'repartidor' else 'panel_empleado') }}">Mi panel</a></li>
                     {% endif %}
                     {% if portal_business and (session.get('rol') or session.get('es_admin')) %}
                     <li class="nav-item"><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="btn sweet-nav-button">Cerrar sesión</button></form></li>
