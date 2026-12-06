@@ -1344,7 +1344,7 @@ def entregar_pase():
         abort(404)
     if pedido.get("modalidad", "tienda") != "tienda": abort(403)
     pedido = actualizar_vencimiento(pedido)
-    if pedido.get("pase_estado") != "ACTIVO" or pedido["estado"] != "Aceptado":
+    if pedido.get("pase_estado") != "ACTIVO" or pedido["estado"] != "Aceptado" or pedido.get("seguimiento_estado") != "listo":
         return render_template("empleado.html", pedido=pedido, aviso="El pedido no está habilitado para entrega.")
     metodo = request.form.get("metodo")
     total = pedido["total_centavos"]
@@ -1361,7 +1361,7 @@ def entregar_pase():
     else:
         abort(400)
     ahora = datetime.now(timezone.utc)
-    resultado = pedidos.update_one({"_id": pedido["_id"], "pase_estado": "ACTIVO", "estado": "Aceptado", "pase_vence": {"$gt": ahora}}, {"$set": {"pase_estado": "UTILIZADO", "estado": "Entregado", "fecha_actualizacion": ahora, "fecha_validacion": ahora, "pago": {"metodo": metodo, "total_centavos": total, "recibido_centavos": recibido, "cambio_centavos": recibido-total, "empleado": session.get("usuario"), "empleado_id": session.get("empleado_id"), "fecha": ahora}}})
+    resultado = pedidos.update_one({"_id": pedido["_id"], "pase_estado": "ACTIVO", "estado": "Aceptado", "seguimiento_estado": "listo", "pase_vence": {"$gt": ahora}}, {"$set": {"pase_estado": "UTILIZADO", "estado": "Entregado", "seguimiento_estado": "entregado", "fecha_actualizacion": ahora, "fecha_validacion": ahora, "pago": {"metodo": metodo, "total_centavos": total, "recibido_centavos": recibido, "cambio_centavos": recibido-total, "empleado": session.get("usuario"), "empleado_id": session.get("empleado_id"), "fecha": ahora}}})
     return render_template("empleado.html", pedido=actualizar_vencimiento(pedidos.find_one({"_id": pedido["_id"]})), aviso="Pago y entrega registrados." if resultado.modified_count else "No se registró: el estado del pedido cambió.")
 
 @app.after_request
@@ -1486,71 +1486,55 @@ def administrar_pedidos():
 @app.route("/admin/pedidos/<id>/estado", methods=["POST"])
 @administrador_requerido
 def actualizar_estado_pedido(id):
-    from datetime import datetime, timezone
-
+    destino = url_for("administrar_pedidos", modalidad=request.form.get("modalidad", ""), estado=request.form.get("estado", "Todos"))
     try:
         identificador = ObjectId(id)
-    except (ValueError, TypeError):
-        abort(404, description="Pedido no encontrado.")
-
-    accion = request.form.get("accion", "").strip()
+    except (InvalidId, TypeError):
+        abort(404)
+    accion = request.form.get("accion", "")
     mensaje = request.form.get("mensaje", "").strip()
-
-    if accion not in ("aceptar", "rechazar"):
-        abort(400, description="Acción no válida.")
-
-    if len(mensaje) > 500:
-        abort(400, description="El mensaje es demasiado largo.")
-
-    if accion == "rechazar" and not mensaje:
-        abort(400, description="Debes explicar el rechazo.")
-
-    # Definir los cambios permitidos
-    if accion == "aceptar":
-        estado_anterior = "Pendiente"
-        nuevo_estado = "Aceptado"
-
-    elif accion == "rechazar":
-        estado_anterior = "Pendiente"
-        nuevo_estado = "Rechazado"
-
-    else:
-        estado_anterior = "Aceptado"
-        nuevo_estado = "Entregado"
-
-    cambios = {
-        "estado": nuevo_estado,
-        "fecha_actualizacion": datetime.now(timezone.utc)
-    }
-
-    if accion == "rechazar":
-        cambios["pase_estado"] = "CANCELADO"
-    if accion in ("aceptar", "rechazar"):
-        cambios["mensaje_admin"] = mensaje
-
-    elif mensaje:
-        cambios["mensaje_admin"] = mensaje
-
-    # Actualizar solo si el pedido tiene el estado correcto
-    resultado = pedidos.update_one(
-        {
-            "_id": identificador,
-            "estado": estado_anterior
-        },
-        {"$set": cambios}
-    )
-
-    if resultado.matched_count == 0:
-        abort(
-            400,
-            description="El pedido no existe o su estado ya cambió."
-        )
-
-    return redirect(url_for("administrar_pedidos", modalidad=request.form.get("modalidad", ""), estado=request.form.get("estado", "Todos")))
-
-
-
-
+    if accion not in ("aceptar", "preparar", "listo", "rechazar", "cancelar") or len(mensaje)>500 or (accion in ("rechazar", "cancelar") and not mensaje):
+        flash("Acción inválida o falta el motivo (máximo 500 caracteres).", "warning")
+        return redirect(destino)
+    ahora = datetime.now(timezone.utc)
+    responsable = session.get("usuario") or "administrador"
+    def operacion(tx):
+        pedido = pedidos.find_one({"_id": identificador}, session=tx)
+        if not pedido or pedido.get("pago") or pedido.get("pase_estado") == "UTILIZADO":
+            raise ValueError("Pedido inexistente o ya pagado.")
+        estado = pedido.get("estado")
+        paso = pedido.get("seguimiento_estado") or ("aceptado" if estado == "Aceptado" else "recibido")
+        if estado == "Aceptado" and paso == "recibido": paso = "aceptado"
+        cambios = {"fecha_actualizacion": ahora}
+        if accion == "aceptar" and estado == "Pendiente":
+            cambios.update(estado="Aceptado", seguimiento_estado="aceptado")
+        elif accion == "preparar" and estado == "Aceptado" and paso == "aceptado":
+            cambios.update(seguimiento_estado="preparando")
+        elif accion == "listo" and estado == "Aceptado" and paso == "preparando":
+            cambios.update(seguimiento_estado="listo")
+        elif ((accion == "rechazar" and estado == "Pendiente") or (accion == "cancelar" and estado == "Aceptado" and paso in ("aceptado", "preparando", "listo"))) and not pedido.get("inventario_restaurado"):
+            for item in pedido.get("productos", []):
+                cantidad = item.get("cantidad")
+                if type(cantidad) is not int or cantidad <= 0 or not ObjectId.is_valid(item.get("producto_id")):
+                    raise ValueError("Detalle de inventario inválido; requiere revisión.")
+                r = productos.update_one({"_id": ObjectId(item["producto_id"])}, {"$inc": {"existencias": cantidad}}, session=tx)
+                if r.matched_count != 1:
+                    raise ValueError("Un producto fue eliminado. No se canceló el pedido; revisa el inventario.")
+            cambios.update(estado="Rechazado" if accion == "rechazar" else "Cancelado", seguimiento_estado="cancelado", pase_estado="CANCELADO", inventario_restaurado=True, fecha_restauracion=ahora)
+        else:
+            raise ValueError("La transición solicitada no está permitida.")
+        if mensaje: cambios["mensaje_admin"] = mensaje
+        pedidos.update_one({"_id": identificador}, {"$set": cambios, "$push": {"historial_operaciones": {"accion": accion, "responsable": responsable, "fecha": ahora, "motivo": mensaje, "estado_anterior": estado, "paso_anterior": paso}}}, session=tx)
+    try:
+        with cliente.start_session() as tx:
+            tx.with_transaction(operacion)
+        flash("Pedido actualizado correctamente.", "success")
+    except ValueError as error:
+        flash(str(error), "warning")
+    except PyMongoError:
+        app.logger.exception("Error al actualizar pedido")
+        flash("No se pudo confirmar la operación. Actualiza y verifica el estado antes de reintentar.", "danger")
+    return redirect(destino)
 
 
 @app.route('/business/productos/nuevo')
