@@ -4,173 +4,8 @@
 {% block contenido %}
 
 
-{% if session.get("es_admin") %}
-
-<div class="container mt-4 mb-4">
-    <div class="text-center">
-
-        <a href="{{ url_for('administrar_pedidos') }}"
-           class="btn btn-dorado px-4 py-3">
-
-            📋 Administrar pedidos
-
-        </a>
-
-    </div>
-</div>
-
-{% endif %}
-
-
-<!-- Bienvenida -->
-<section class="sweet-hero text-center mb-4">
-    <div class="hero-decoration">✦ ✧ ✦</div>
-    <h1>G&A Sweet Dreams</h1>
-    <p class="sweet-subtitle">Un dulce sueño en cada bocado</p>
-    <p class="hero-description">
-        Bienvenido a nuestro rincón de dulzura.
-        Administra las creaciones de nuestra pastelería.
-    </p>
-    <a href="#registro" class="btn btn-dorado">
-        ✨ Agregar nuevo postre
-    </a>
-</section>
-
-<!-- Formulario de registro -->
-<section id="registro" class="card sweet-card mb-4">
-    <div class="card-body p-4">
-        <h2 class="sweet-heading">🍰 Registrar un postre</h2>
-        <p class="text-muted">
-            Agrega una nueva delicia a nuestro catálogo.
-        </p>
-
-        <form method="post"
-        action="{{ url_for('agregar') }}"
-        enctype="multipart/form-data"
-        class="row g-3">
-
-
-              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-
-            <div class="col-md-6">
-                <label for="nombre" class="form-label">
-                    Nombre del postre
-                </label>
-                <input
-                    type="text"
-                    id="nombre"
-                    name="nombre"
-                    class="form-control"
-                    maxlength="80"
-                    placeholder="Ejemplo: Pastel de fresas"
-                    required>
-            </div>
-
-            <div class="col-md-3">
-                <label for="categoria" class="form-label">
-                    Categoría
-                </label>
-                <select id="categoria"
-                        name="categoria"
-                        class="form-select"
-                        required>
-                    <option value="">Selecciona</option>
-                    {% for categoria in categorias %}
-                    <option value="{{ categoria }}">
-                        {{ categoria }}
-                    </option>
-                    {% endfor %}
-                </select>
-            </div>
-
-            <div class="col-md-3">
-                <label for="precio" class="form-label">
-                    Precio (MXN)
-                </label>
-                <input
-                type="number"
-                id="precio"
-                name="precio"
-                class="form-control"
-                min="0.01"
-                step="0.01"
-                placeholder="Ejemplo: 150.00"
-                required
-                >
-            </div>
-
-            <!-- Existencias disponibles del postre -->
-             <div class="col-md-3">
-                <label for="existencias" class="form-label">
-                    Existencias disponibles
-                </label>
-
-                <input
-                type="number"
-                id="existencias"
-                name="existencias"
-                class="form-control"
-                min="0"
-                max="100000"
-                step="1"
-                value="0"
-                placeholder="Ejemplo: 10"
-                required
-                >
-            </div>
-
-
-            <div class="col-12">
-                <label for="imagen" class="form-label">
-                    📸 Fotografía del postre
-                </label>
-
-                <input
-                type="file"
-                id="imagen"
-                name="imagen"
-                class="form-control"
-                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                required
-                >
-
-                <div class="form-text">
-                    Selecciona una fotografía desde tu computadora.
-                    Formatos permitidos: JPG, PNG y WEBP.
-                </div>
-            </div>
-
-
-
-            <div class="col-md-3">
-                <label for="estado" class="form-label">
-                    Estado
-                </label>
-                <select id="estado"
-                        name="estado"
-                        class="form-select"
-                        required>
-                    <option value="">Selecciona</option>
-                    {% for estado in estados %}
-                    <option value="{{ estado }}">
-                        {{ estado }}
-                    </option>
-                    {% endfor %}
-                </select>
-            </div>
-
-            <div class="col-12 d-flex gap-2 flex-wrap">
-                <button type="submit" class="btn btn-dorado">
-                    Guardar postre
-                </button>
-                <button type="reset" class="btn btn-outline-rosa">
-                    Limpiar formulario
-                </button>
-            </div>
-        </form>
-    </div>
-</section>
-
+<header class="business-page-head"><div><div class="business-kicker">CATÁLOGO / OPERACIONES</div><h1>Gestión de productos</h1><p>Administra las creaciones, precios y disponibilidad de la pastelería.</p></div><a href="{{ url_for('nuevo_producto') }}" class="btn btn-dorado">＋ Nuevo producto</a></header>
+<div class="business-metrics"><div><small>Productos registrados</small><strong>{{ productos|length }}</strong></div><div><small>Unidades totales</small><strong>{{ productos|sum(attribute='existencias') if productos and productos|selectattr('existencias','defined')|list|length == productos|length else '—' }}</strong></div><div><small>Control de stock</small><a href="{{ url_for('inventario_admin') }}">Ver inventario →</a></div></div>
 <!-- Catálogo -->
 <section id="lista" class="card sweet-card">
     <div class="card-body p-4">
@@ -178,10 +13,10 @@
                     align-items-center flex-wrap gap-2 mb-3">
             <div>
                 <h2 class="sweet-heading mb-1">
-                    ♡ Nuestro catálogo
+                    Catálogo de productos
                 </h2>
                 <p class="text-muted mb-0">
-                    Dulces creaciones de G&A Sweet Dreams
+                    Busca, filtra y administra tus productos
                 </p>
             </div>
             <span class="sweet-count">
@@ -193,7 +28,7 @@
 
             <div class="col-md-5">
                 <label for="buscarPostre" class="form-label">
-                    🔎 Buscar postre
+                    Buscar postre
                 </label>
                 <input
                 type="search"
@@ -204,7 +39,7 @@
 
             <div class="col-md-4">
                 <label for="filtrarCategoria" class="form-label">
-                    🍰Filtrar por categoría
+                    Categoría
                 </label>
                 <select id="filtrarCategoria" class="form-select">
                     <option value="">Todas las categorías</option>
@@ -218,7 +53,7 @@
 
             <div class="col-md-3">
                 <label for="filtrarEstado" class="form-label">
-                    ✨ Disponibilidad
+                    Disponibilidad
                 </label>
                 <select id="filtrarEstado" class="form-select">
                     <option value="">Todos los estados</option>
@@ -237,7 +72,7 @@
     <!-- Catálogo visual de postres -->
      <div class="row g-4" id="catalogoProductos">
         {% for producto in productos %}
-        <div class="col-12 col-sm-6 col-lg-3 fila-producto"
+        <div class="col-12 col-sm-6 col-lg-4 col-xl-3 fila-producto"
         data-nombre="{{ producto.nombre|lower }}"
         data-categoria="{{ producto.categoria }}"
         data-estado="{{ producto.estado }}">
@@ -311,6 +146,8 @@
                     {% endif %}
                 </div>
 
+                {% set total = producto.get('existencias',0) %}{% set reservado = producto.get('reservadas',0) %}{% set libre = [total-reservado,0]|max %}
+                <div class="business-stock mb-3"><span>Total <b>{{ total }}</b></span><span>Reservado <b>{{ reservado }}</b></span><span>Libre <b>{{ libre }}</b></span></div>
                 <div class="d-flex gap-2 mt-auto">
                     <a class="btn btn-outline-rosa btn-sm flex-fill"
                        href="{{ url_for('editar', id=producto._id) }}">

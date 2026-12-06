@@ -1,0 +1,132 @@
+{% extends 'base.html' %}{% block contenido %}<div class="rg-form"><a class="rg-back" href="{{ url_for('administracion') }}">← Catálogo de productos</a><header class="business-page-head"><div><p class="business-kicker">CATÁLOGO / ALTA</p><h1>Nuevo producto</h1><p>Incorpora una creación a Sweet Dreams.</p></div></header><section class="business-card"><div class="card-body p-4">
+        <h2 class="sweet-heading">Información del producto</h2>
+        <p class="text-muted">
+            Agrega una nueva delicia a nuestro catálogo.
+        </p>
+
+        <form method="post"
+        action="{{ url_for('agregar') }}"
+        enctype="multipart/form-data"
+        class="row g-3">
+
+
+              <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+
+            <div class="col-md-6">
+                <label for="nombre" class="form-label">
+                    Nombre del postre
+                </label>
+                <input
+                    type="text"
+                    id="nombre"
+                    name="nombre"
+                    class="form-control"
+                    maxlength="80"
+                    placeholder="Ejemplo: Pastel de fresas"
+                    required>
+            </div>
+
+            <div class="col-md-3">
+                <label for="categoria" class="form-label">
+                    Categoría
+                </label>
+                <select id="categoria"
+                        name="categoria"
+                        class="form-select"
+                        required>
+                    <option value="">Selecciona</option>
+                    {% for categoria in categorias %}
+                    <option value="{{ categoria }}">
+                        {{ categoria }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="col-md-3">
+                <label for="precio" class="form-label">
+                    Precio (MXN)
+                </label>
+                <input
+                type="number"
+                id="precio"
+                name="precio"
+                class="form-control"
+                min="0.01"
+                step="0.01"
+                placeholder="Ejemplo: 150.00"
+                required
+                >
+            </div>
+
+            <!-- Existencias disponibles del postre -->
+             <div class="col-md-3">
+                <label for="existencias" class="form-label">
+                    Existencias disponibles
+                </label>
+
+                <input
+                type="number"
+                id="existencias"
+                name="existencias"
+                class="form-control"
+                min="0"
+                max="100000"
+                step="1"
+                value="0"
+                placeholder="Ejemplo: 10"
+                required
+                >
+            </div>
+
+
+            <div class="col-12">
+                <label for="imagen" class="form-label">
+                    Fotografía del postre
+                </label>
+
+                <input
+                type="file"
+                id="imagen"
+                name="imagen"
+                class="form-control"
+                accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
+                required
+                >
+
+                <div class="form-text">
+                    Selecciona una fotografía desde tu computadora.
+                    Formatos permitidos: JPG, PNG y WEBP.
+                </div>
+            </div>
+
+
+
+            <div class="col-md-3">
+                <label for="estado" class="form-label">
+                    Estado
+                </label>
+                <select id="estado"
+                        name="estado"
+                        class="form-select"
+                        required>
+                    <option value="">Selecciona</option>
+                    {% for estado in estados %}
+                    <option value="{{ estado }}">
+                        {{ estado }}
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div class="col-12 d-flex gap-2 flex-wrap">
+                <button type="submit" class="btn btn-dorado">
+                    Guardar postre
+                </button>
+                <button type="reset" class="btn btn-outline-rosa">
+                    Limpiar formulario
+                </button>
+            </div>
+        </form>
+    </div>
+</section></div>{% endblock %}

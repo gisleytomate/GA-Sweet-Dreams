@@ -219,7 +219,7 @@ def login():
     if rol == "empleado" and session.get("rol") == "empleado":
         return redirect(url_for("portal_reparto" if session.get("puesto") == "repartidor" else "panel_empleado"))
     if rol == "admin" and session.get("es_admin"):
-        return redirect(url_for("administracion"))
+        return redirect(url_for("centro_admin"))
 
     error = None
 
@@ -254,7 +254,7 @@ def login():
             session["rol"] = rol
             session["usuario"] = usuario
             session["es_admin"] = rol == "admin"
-            return redirect(url_for("administracion" if rol == "admin" else "panel_empleado"))
+            return redirect(url_for("centro_admin" if rol == "admin" else "panel_empleado"))
 
         error = "Usuario o contraseña incorrectos."
 
@@ -344,7 +344,9 @@ def gestionar_empleados():
                 abort(400)
         return redirect(url_for("gestionar_empleados"))
     lista = list(empleados.find({}, {"password_hash": 0}).sort("nombre", 1))
-    return render_template("empleados_admin.html", empleados=lista)
+    periodo, inicio, fin = periodo_business()
+    ventas = {str(x["_id"]): x for x in resumen_ventas(inicio, fin, True)}
+    return render_template("empleados_admin.html", empleados=lista, ventas=ventas, periodo=periodo, periodos=PERIODOS_BUSINESS)
 
 @app.post("/business/empleados/<id>/estado")
 @administrador_requerido
@@ -353,7 +355,7 @@ def estado_empleado(id):
     except InvalidId: abort(404)
     activo = request.form.get("activo")
     if activo not in ("0", "1"): abort(400)
-    resultado = empleados.update_one({"_id": oid}, {"$set": {"activo": activo == "1", "actualizado": datetime.now(timezone.utc)}, "$inc": {"version": 1}})
+    resultado = empleados.update_one({"_id": oid}, {"$set": {"activo": activo == "1", "actualizado": datetime.now(timezone.utc), **({"jornada_estado":"fuera"} if activo == "0" else {})}, "$inc": {"version": 1}})
     if not resultado.matched_count: abort(404)
     flash("Estado de la cuenta actualizado.", "success")
     return redirect(url_for("gestionar_empleados"))
@@ -519,6 +521,7 @@ def acceso():
 
 @app.route('/business')
 def business():
+    if session.get("es_admin"): return redirect(url_for("centro_admin"))
     return render_template('acceso.html')
 
 @app.route('/business/reparto')
@@ -1392,11 +1395,56 @@ def seguimiento_cliente():
     return respuesta
 
 
+PERIODOS_BUSINESS = {"dia":"Día", "semana":"Semana", "quincena":"Quincena", "mes":"Mes", "anio":"Año"}
+
+def periodo_business():
+    periodo = request.args.get("periodo", "dia")
+    if periodo not in PERIODOS_BUSINESS: periodo = "dia"
+    hoy = datetime.now(ZoneInfo("America/Cancun")).replace(hour=0, minute=0, second=0, microsecond=0)
+    mes = hoy.replace(day=1)
+    siguiente = (mes.replace(day=28)+timedelta(days=4)).replace(day=1)
+    if periodo == "dia": inicio, fin = hoy, hoy+timedelta(days=1)
+    elif periodo == "semana": inicio = hoy-timedelta(days=hoy.weekday()); fin = inicio+timedelta(days=7)
+    elif periodo == "quincena": inicio, fin = (mes, mes.replace(day=16)) if hoy.day <= 15 else (mes.replace(day=16), siguiente)
+    elif periodo == "mes": inicio, fin = mes, siguiente
+    else: inicio, fin = hoy.replace(month=1,day=1), hoy.replace(year=hoy.year+1,month=1,day=1)
+    return periodo, inicio.astimezone(timezone.utc), fin.astimezone(timezone.utc)
+
+def resumen_ventas(inicio, fin, individual=False):
+    return list(pedidos.aggregate([{"$match":{"estado":"Entregado", "pago.fecha":{"$gte":inicio,"$lt":fin}, "pago.total_centavos":{"$type":"number"}}}, {"$group":{"_id":"$pago.empleado_id" if individual else None,"total":{"$sum":"$pago.total_centavos"},"cantidad":{"$sum":1}}}]))
+
+@app.get("/business/centro")
+@administrador_requerido
+def centro_admin():
+    periodo, inicio, fin = periodo_business()
+    ventas = resumen_ventas(inicio, fin)
+    pendientes = {"estado":{"$in":["Pendiente","Aceptado"]}}
+    return render_template("centro_admin.html", periodo=periodo, periodos=PERIODOS_BUSINESS, ventas=ventas[0] if ventas else {"total":0,"cantidad":0}, recibidos=pedidos.count_documents({"fecha_registro":{"$gte":inicio,"$lt":fin}}), pickup=pedidos.count_documents(dict(pendientes, modalidad={"$ne":"domicilio"})), delivery=pedidos.count_documents(dict(pendientes, modalidad="domicilio")), tarifa=tarifas_envio())
+
+@app.route("/business/jornada", methods=["GET","POST"])
+def jornada_empleado():
+    e = empleado_actual()
+    if session.get("rol") != "empleado" or not e: abort(403)
+    if request.method == "POST":
+        accion = request.form.get("accion")
+        transiciones = {"iniciar":("fuera","trabajando"),"descanso":("trabajando","descanso"),"regresar":("descanso","trabajando"),"finalizar":(None,"fuera")}
+        if accion not in transiciones: abort(400)
+        anterior, nuevo = transiciones[accion]
+        actual = e.get("jornada_estado","fuera")
+        if (anterior is not None and actual != anterior) or (accion == "finalizar" and actual not in ("trabajando","descanso")): abort(409)
+        filtro = {"_id":e["_id"],"activo":True,"version":e.get("version",0),"jornada_estado":e.get("jornada_estado",None)}
+        ahora = datetime.now(timezone.utc)
+        resultado = empleados.update_one(filtro,{"$set":{"jornada_estado":nuevo,"jornada_actualizada":ahora},"$push":{"jornada_historial":{"accion":accion,"fecha":ahora}}})
+        if not resultado.modified_count: abort(409)
+        return redirect(url_for("jornada_empleado"))
+    return render_template("jornada.html", empleado=e)
+
 # Panel de administración
 @app.route("/admin")
 @app.route("/business/admin")
 @administrador_requerido
 def administracion():
+    liberar_reservas_vencidas(cliente, productos, reservas)
     lista = list(productos.find().sort("nombre", 1))
     return render_template(
         "index.html",
@@ -1406,20 +1454,32 @@ def administracion():
     )
 
 
+@app.route('/admin/inventario')
+@administrador_requerido
+def inventario_admin():
+    liberar_reservas_vencidas(cliente, productos, reservas)
+    return render_template('inventario_admin.html', productos=list(productos.find().sort('nombre', 1)))
+
+
 # Panel administrativo de pedidos
 @app.route("/admin/pedidos")
 @administrador_requerido
 def administrar_pedidos():
 
-    # Consultar pedidos del más reciente al más antiguo
     modalidad = request.args.get("modalidad", "")
-    filtro = {"modalidad": modalidad} if modalidad in ("tienda", "domicilio") else {}
-    lista_pedidos = list(pedidos.find(filtro).sort("fecha_registro", -1))
-
-    return render_template(
-        "admin_pedidos.html",
-        lista_pedidos=lista_pedidos
-    )
+    if modalidad not in ("tienda", "domicilio"):
+        modalidad = ""
+    filtro = {"modalidad": modalidad} if modalidad else {}
+    lista = list(pedidos.find(filtro).sort("fecha_registro", -1))
+    def estado_visual(p):
+        if p.get("estado") == "Entregado" and p.get("pago"):
+            return "Realizados"
+        return {"Pendiente":"Pendientes", "Aceptado":"Aceptados", "Rechazado":"Rechazados", "Cancelado":"Rechazados"}.get(p.get("estado"), "Otros")
+    conteos = {k: sum(estado_visual(p)==k for p in lista) for k in ("Pendientes","Aceptados","Rechazados","Realizados","Otros")}
+    estado = request.args.get("estado", "Todos")
+    if estado not in conteos: estado = "Todos"
+    visibles = [p for p in lista if estado == "Todos" or estado_visual(p)==estado]
+    return render_template("admin_pedidos.html", lista_pedidos=visibles, modalidad=modalidad, conteos=conteos, total=len(lista), estado=estado)
 
 
 # Actualizar el estado de un pedido
@@ -1486,11 +1546,17 @@ def actualizar_estado_pedido(id):
             description="El pedido no existe o su estado ya cambió."
         )
 
-    return redirect(url_for("administrar_pedidos"))
+    return redirect(url_for("administrar_pedidos", modalidad=request.form.get("modalidad", ""), estado=request.form.get("estado", "Todos")))
 
 
 
 
+
+
+@app.route('/business/productos/nuevo')
+@administrador_requerido
+def nuevo_producto():
+    return render_template('nuevo_producto.html', categorias=CATEGORIAS, estados=ESTADOS)
 
 
 @app.route("/agregar", methods=["POST"])

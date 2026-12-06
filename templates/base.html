@@ -28,7 +28,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='sweet-experience.css') }}">
 {% if portal_business %}<link rel="stylesheet" href="{{ url_for('static', filename='business.css') }}">{% endif %}</head>
 
-<body class="sweet-body{% if portal_business %} business-body{% endif %}">
+<body class="sweet-body{% if portal_business %} business-body{% if session.get('es_admin') %} business-admin{% endif %}{% endif %}">
 {% if portal_business %}<style>.business-body .sweet-navbar{background:#30242b!important}.business-body .sweet-navbar .nav-link,.business-body .sweet-brand,.business-body .sweet-brand span{color:#f3dfb5!important}.business-body .sweet-announcement{background:#30242b;color:#e5c68b}.business-body .navbar-toggler{background:#fff}</style>{% endif %}
 
     <!-- Barra superior -->
@@ -42,6 +42,7 @@
 
         <div class="container">
 
+            {% if portal_business and session.get("es_admin") %}<button class="business-menu-toggle" type="button" data-bs-toggle="offcanvas" data-bs-target="#businessMenu" aria-controls="businessMenu" aria-label="Abrir menú administrativo">☰</button>{% endif %}
             <a class="navbar-brand sweet-brand"
                href="{{ url_for('business' if portal_business else ('catalogo' if session.get('cliente_id') else 'login_cliente')) }}">
                 G&A <span>{{ 'Business' if portal_business else 'Sweet Dreams' }}</span>
@@ -72,10 +73,11 @@
                     <li class="nav-item dropdown"><button class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">Mi cuenta</button><ul class="dropdown-menu dropdown-menu-end"><li><a class="dropdown-item" href="{{ url_for('perfil_cliente') }}">Perfil y direcciones</a></li><li><hr class="dropdown-divider"></li><li><form method="post" action="{{ url_for('logout_cliente') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="dropdown-item text-danger">Cerrar sesión</button></form></li></ul></li>
                     {% else %}<li><a class="nav-link" href="{{ url_for('login_cliente') }}">Iniciar sesión</a></li>{% endif %}
                     {% elif session.get('es_admin') %}
-                    <li class="nav-item"><a class="nav-link" href="{{ url_for('administracion') }}">Productos</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('administracion') }}">Productos</a></li><li class="nav-item"><a class="nav-link" href="{{ url_for('inventario_admin') }}">Inventario</a></li>
                     <li class="nav-item"><a class="nav-link" href="{{ url_for('administrar_pedidos') }}">Pedidos</a></li>
                     <li class="nav-item"><a class="nav-link" href="{{ url_for('administrar_envios') }}">Envíos</a></li><li class="nav-item"><a class="nav-link" href="{{ url_for('gestionar_empleados') }}">Empleados</a></li>
                     {% elif session.get('rol') == 'empleado' %}
+<li class="nav-item"><a class="nav-link" href="{{ url_for('jornada_empleado') }}">Mi jornada</a></li>
                     <li class="nav-item"><a class="nav-link" href="{{ url_for('portal_reparto' if session.get('puesto') == 'repartidor' else 'panel_empleado') }}">Mi panel</a></li>
                     {% endif %}
                     {% if portal_business and (session.get('rol') or session.get('es_admin')) %}
@@ -86,6 +88,19 @@
         </div>
     </nav>
 
+    {% if portal_business and session.get('es_admin') %}
+    <aside class="business-sidebar offcanvas offcanvas-start" tabindex="-1" id="businessMenu" aria-labelledby="businessMenuTitle">
+      <div class="offcanvas-header"><h2 class="offcanvas-title" id="businessMenuTitle">G&A Business</h2><button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas" aria-label="Cerrar menú"></button></div>
+      <div class="offcanvas-body">
+      <div class="business-sidebar-label">OPERACIONES</div>
+      {% for endpoint, label, symbol in [('centro_admin','Centro de operaciones','⌂'),('administracion','Productos','▦'),('nuevo_producto','Agregar producto','＋'),('inventario_admin','Inventario','▤'),('administrar_pedidos','Pedidos','▣'),('gestionar_empleados','Empleados','♙'),('administrar_envios','Envíos','↗')] %}
+      <a class="business-side-link {% if request.endpoint == endpoint or (endpoint == 'administracion' and request.endpoint == 'editar') %}active{% endif %}" href="{{ url_for(endpoint) }}"><span aria-hidden="true">{{ symbol }}</span>{{ label }}</a>
+      {% endfor %}
+      <div class="business-sidebar-label mt-4">CUENTA</div>
+      <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="business-side-link w-100" type="submit">Cerrar sesión</button></form>
+      </div>
+    </aside>
+    {% endif %}
     <!-- Contenido principal -->
     <main class="sweet-main">
         <div class="container py-5">
