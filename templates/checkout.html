@@ -83,6 +83,8 @@
                                    required>
                         </div>
 
+                        <p>Modalidad: {{ modalidad }} · <a href="{{ url_for('modalidad_entrega') }}">Cambiar</a></p>
+                        {% if modalidad == "domicilio" %}
                         <div class="mb-3">
                             <label class="form-label">
                                 Dirección de entrega
@@ -93,6 +95,7 @@
                                       maxlength="300"
                                       required></textarea>
                         </div>
+                        {% endif %}
 
                         <div class="mb-3">
                             <label class="form-label">

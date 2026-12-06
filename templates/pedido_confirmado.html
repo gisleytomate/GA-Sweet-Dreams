@@ -32,6 +32,7 @@
                             <strong>{{ pedido._id }}</strong>
                         </p>
                         
+{% if pedido.get('folio') %}<div class="border rounded-4 p-4 mb-3"><h3 class="sweet-heading">Pase digital</h3><p>Folio: {{ pedido.folio }}</p><p>Estado del pase: <strong>{{ pedido.pase_estado }}</strong></p>{% if pedido.pase_estado == 'ACTIVO' %}<img class="img-fluid" width="240" src="{{ url_for('qr_pedido', id=pedido._id, token=pedido.token_confirmacion) }}" alt="QR del pedido"><p class="small mt-2">Presenta este código al empleado. Válido hasta finalizar el día de entrega, hora de Cancún.</p><details><summary>Código manual</summary><code class="text-break">GA:{{ pedido.qr_token }}</code></details>{% endif %}</div>{% endif %}
                         <!-- Estado actual del pedido -->
                          {% if pedido.estado == "Aceptado" %}
                          
@@ -117,7 +118,7 @@
 
                     <div class="text-end mb-4">
                         <h3 class="sweet-heading">
-                            Total:
+                            <span class="d-block small">Modalidad: {{ pedido.get('modalidad', 'Sin especificar') }} · Envío: ${{ '%.2f'|format(pedido.get('envio_centavos', 0)/100) }}</span>Total:
                             ${{ "%.2f"|format(
                                 pedido.total_centavos / 100
                             ) }} MXN

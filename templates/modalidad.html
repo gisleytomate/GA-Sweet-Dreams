@@ -1,0 +1,218 @@
+
+{% extends "base.html" %}
+{% block contenido %}
+
+<style>
+.entrega-section {
+    max-width: 1000px;
+    margin: auto;
+    padding: 65px 20px;
+}
+
+.entrega-titulo {
+    font-family: "Playfair Display", Georgia, serif;
+    color: #98536c;
+    font-size: clamp(30px, 4vw, 44px);
+}
+
+.entrega-subtitulo {
+    color: #806a73;
+    font-size: 15px;
+}
+
+.entrega-etiqueta {
+    color: #94763d;
+    font-size: 11px;
+    letter-spacing: 3px;
+    font-weight: 600;
+}
+
+.entrega-card {
+    background: #fff;
+    border: 1px solid #ead5dd;
+    border-radius: 24px;
+    padding: 35px 25px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    box-shadow: 0 10px 30px rgba(152,83,108,.08);
+    transition: transform .25s, box-shadow .25s;
+}
+
+.entrega-card:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 15px 35px rgba(152,83,108,.15);
+}
+
+.entrega-icono {
+    width: 75px;
+    height: 75px;
+    background: #faedf2;
+    color: #98536c;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    margin-bottom: 22px;
+}
+
+.entrega-card h2 {
+    font-family: "Playfair Display", Georgia, serif;
+    color: #98536c;
+    font-size: 27px;
+    margin-bottom: 12px;
+}
+
+.entrega-descripcion {
+    color: #806a73;
+    font-size: 14px;
+    min-height: 48px;
+}
+
+.entrega-precio {
+    color: #94763d;
+    font-size: 25px;
+    font-weight: 600;
+    margin-bottom: 5px;
+}
+
+.entrega-nota {
+    font-size: 12px;
+    color: #806a73;
+    margin-bottom: 25px;
+}
+
+.entrega-card .btn {
+    width: 100%;
+    margin-top: auto;
+    padding: 13px;
+    border-radius: 12px;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.entrega-pie {
+    color: #98536c;
+    font-size: 13px;
+    font-style: italic;
+}
+</style>
+
+<section class="entrega-section">
+
+    <div class="text-center mb-5">
+        <p class="entrega-etiqueta">
+            TU PEDIDO, A TU MANERA
+        </p>
+
+        <h1 class="entrega-titulo">
+            Elige tu forma de entrega
+        </h1>
+
+        <p class="entrega-subtitulo">
+            Disfruta tus postres favoritos donde tú prefieras.
+        </p>
+    </div>
+
+    <div class="row g-4">
+
+        <!-- RECOGER EN TIENDA -->
+        <div class="col-md-6">
+            <form method="post" class="entrega-card text-center">
+
+                <input type="hidden" name="_csrf_token"
+                       value="{{ csrf_token() }}">
+
+                <input type="hidden" name="modalidad"
+                       value="tienda">
+
+                <div class="entrega-icono">
+                    <svg width="34" height="34" viewBox="0 0 24 24"
+                         fill="none" stroke="currentColor"
+                         stroke-width="1.5" stroke-linecap="round"
+                         stroke-linejoin="round">
+                        <path d="M3 9l2-6h14l2 6"/>
+                        <path d="M3 9v2a3 3 0 006 0 3 3 0 006 0 3 3 0 006 0V9"/>
+                        <path d="M5 14v7h14v-7"/>
+                        <path d="M9 21v-6h6v6"/>
+                    </svg>
+                </div>
+
+                <h2>Recoger en tienda</h2>
+
+                <p class="entrega-descripcion">
+                    Preparamos tu pedido para que pases por él.
+                </p>
+
+                <div class="entrega-precio">
+                    Sin costo
+                </div>
+
+                <p class="entrega-nota">
+                    Recoge en nuestra pastelería
+                </p>
+
+                <button type="submit" class="btn btn-dorado">
+                    Elegir recolección
+                </button>
+
+            </form>
+        </div>
+
+        <!-- ENTREGA A DOMICILIO -->
+        <div class="col-md-6">
+            <form method="post" class="entrega-card text-center">
+
+                <input type="hidden" name="_csrf_token"
+                       value="{{ csrf_token() }}">
+
+                <input type="hidden" name="modalidad"
+                       value="domicilio">
+
+                <div class="entrega-icono">
+                    <svg width="34" height="34" viewBox="0 0 24 24"
+                         fill="none" stroke="currentColor"
+                         stroke-width="1.5" stroke-linecap="round"
+                         stroke-linejoin="round">
+                        <rect x="2" y="4" width="13" height="13" rx="2"/>
+                        <path d="M15 8h4l3 4v5h-7"/>
+                        <circle cx="6" cy="18" r="2"/>
+                        <circle cx="18" cy="18" r="2"/>
+                    </svg>
+                </div>
+
+                <h2>Envío a domicilio</h2>
+
+                <p class="entrega-descripcion">
+                    Llevamos tus postres hasta tu puerta.
+                </p>
+
+                <div class="entrega-precio">
+                    ${{ '%.2f'|format(cfg.tarifa/100) }} MXN
+                </div>
+
+                <p class="entrega-nota">
+                    {% if cfg.gratis %}
+                        Envío gratis desde
+                        ${{ '%.2f'|format(cfg.minimo/100) }}
+                    {% else %}
+                        Tarifa fija por pedido
+                    {% endif %}
+                </p>
+
+                <button type="submit" class="btn btn-dorado">
+                    Elegir domicilio
+                </button>
+
+            </form>
+        </div>
+
+    </div>
+
+    <p class="entrega-pie text-center mt-5">
+        El mismo sabor, estés donde estés.
+    </p>
+
+</section>
+
+{% endblock %}

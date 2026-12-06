@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% block contenido %}
+<section class="text-center py-4"><h1 class="sweet-heading">G&A Business</h1><p class="text-muted">Acceso exclusivo para personal autorizado</p><div class="row g-4 justify-content-center mt-3">
+{% for rol, titulo, descripcion, simbolo in [('admin','Administrador','Gestiona productos y pedidos','🔐'),('empleado','Empleado','Caja y atención de pedidos','📋')] %}
+<div class="col-md-4"><div class="card sweet-card h-100 shadow-sm"><div class="card-body p-4 d-flex flex-column"><div class="display-5 mb-3">{{ simbolo }}</div><h2 class="h4 sweet-heading">{{ titulo }}</h2><p class="text-muted flex-grow-1">{{ descripcion }}</p>{% if rol == 'cliente' %}<form method="post" action="{{ url_for('entrar_cliente') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="btn btn-dorado w-100">Entrar</button></form>{% else %}<a class="btn btn-dorado" href="{{ url_for('login', rol=rol) }}">Ingresar</a>{% endif %}</div></div></div>
+{% endfor %}</div></section>
+{% endblock %}

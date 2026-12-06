@@ -2,7 +2,7 @@
 {% extends "base.html" %}
 
 {% block titulo %}
-Acceso de dueños | G&A Sweet Dreams
+Acceso de {{ "administrador" if rol == "admin" else "empleado" }} | G&A Sweet Dreams
 {% endblock %}
 
 {% block contenido %}
@@ -24,7 +24,7 @@ Acceso de dueños | G&A Sweet Dreams
                         </div>
 
                         <h1 class="sweet-heading">
-                            Acceso de dueños
+                            Acceso de {{ "administrador" if rol == "admin" else "empleado" }}
                         </h1>
 
                         <p class="text-muted">
@@ -42,7 +42,7 @@ Acceso de dueños | G&A Sweet Dreams
                     {% endif %}
 
                     <form method="POST"
-                          action="{{ url_for('login') }}">
+                          action="{{ url_for('login', rol=rol) }}">
 
                           <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
 
@@ -89,9 +89,9 @@ Acceso de dueños | G&A Sweet Dreams
 
                     <div class="text-center mt-4">
 
-                        <a href="{{ url_for('inicio') }}"
+                        <a href="{{ url_for('business') }}"
                            class="text-decoration-none">
-                            ← Volver a la tienda
+                            ← Volver al acceso
                         </a>
 
                     </div>

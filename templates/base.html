@@ -27,11 +27,12 @@
           href="{{ url_for('static', filename='estilos.css') }}">
 </head>
 
-<body class="sweet-body">
+<body class="sweet-body{% if portal_business %} business-body{% endif %}">
+{% if portal_business %}<style>.business-body .sweet-navbar{background:#30242b!important}.business-body .sweet-navbar .nav-link,.business-body .sweet-brand,.business-body .sweet-brand span{color:#f3dfb5!important}.business-body .sweet-announcement{background:#30242b;color:#e5c68b}.business-body .navbar-toggler{background:#fff}</style>{% endif %}
 
     <!-- Barra superior -->
     <div class="sweet-announcement text-center">
-        ✨ Bienvenidos a G&A Sweet Dreams · Un dulce sueño en cada bocado ✨
+        {% if portal_business %}G&A Business · Gestión empresarial{% else %}✨ Bienvenidos a G&A Sweet Dreams · Un dulce sueño en cada bocado ✨{% endif %}
     </div>
 
     <!-- Navegación -->
@@ -41,8 +42,8 @@
         <div class="container">
 
             <a class="navbar-brand sweet-brand"
-               href="{{ url_for('inicio') }}">
-                G&A <span>Sweet Dreams</span>
+               href="{{ url_for('business' if portal_business else 'acceso') }}">
+                G&A <span>{{ 'Business' if portal_business else 'Sweet Dreams' }}</span>
             </a>
 
             <button class="navbar-toggler"
@@ -61,44 +62,22 @@
 
                 <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-2">
 
-                    <li class="nav-item">
-                        <a class="nav-link"
-                           href="{{ url_for('inicio') }}">
-                            🏠 Inicio
-                        </a>
-                    </li>
-                    
-                    <li class="nav-item">
-                    <a class="nav-link"
-                    href="{{ url_for('ver_carrito') }}">
-                    🛒 Mi carrito
-                </a>
-            </li>
-
-
-                    <li class="nav-item">
-                        <a class="nav-link"
-                           href="{{ url_for('catalogo') }}">
-                            🍰 Catálogo
-                        </a>
-                    </li>
-
-                    <li class="nav-item">
-                        <a class="nav-link"
-                           href="{{ url_for('ayuda') }}">
-                            Ayuda
-                        </a>
-                    </li>
-
-
-                    <!-- Acceso provisional durante el desarrollo -->
-                    <li class="nav-item ms-lg-2">
-                        <a class="btn sweet-nav-button"
-                           href="{{ url_for('administracion') }}">
-                            🔐 Administración
-                        </a>
-                    </li>
-
+                    {% if not portal_business %}
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('inicio') }}">Inicio</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('catalogo') }}">Catálogo</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('ver_carrito') }}">Mi carrito</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('mis_pedidos') }}">Mis pedidos</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('modalidad_entrega') }}">Tipo de entrega</a></li>
+                    {% elif session.get('es_admin') %}
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('administracion') }}">Productos</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('administrar_pedidos') }}">Pedidos</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('administrar_envios') }}">Envíos</a></li>
+                    {% elif session.get('rol') == 'empleado' %}
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('panel_empleado') }}">Panel de empleado</a></li>
+                    {% endif %}
+                    {% if portal_business and (session.get('rol') or session.get('es_admin')) %}
+                    <li class="nav-item"><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="btn sweet-nav-button">Cerrar sesión</button></form></li>
+                    {% elif portal_business %}<li class="nav-item"><a class="nav-link" href="{{ url_for('business') }}">Acceso</a></li>{% endif %}
                 </ul>
             </div>
         </div>
@@ -115,6 +94,7 @@
     </main>
 
     <!-- Pie de página -->
+    {% if not portal_business %}
     <footer class="sweet-footer">
         <div class="container py-5">
 
@@ -148,32 +128,7 @@
                         Catálogo de postres
                     </a>
                     
-                    {% if session.get("es_admin") %}
-                    <a class="nav-link"
-                    href="{{ url_for('administracion') }}">
-                    Administración
-                </a>
-                
-                <form action="{{ url_for('logout') }}"
-                method="POST"
-                class="d-inline">
 
-                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
-                
-                <button type="submit"
-                class="btn btn-outline-danger btn-sm">
-                Cerrar sesión
-            </button>
-        
-        </form>
-        
-        {% else %}
-        <a class="nav-link"
-        href="{{ url_for('login') }}">
-        Acceso de dueños
-    </a>
-    
-    {% endif %}
 
                 </div>
 
@@ -200,6 +155,7 @@
 
         </div>
     </footer>
+    {% endif %}
 
     <!-- Bootstrap -->
     <script src="{{ url_for('static', filename='bootstrap/js/bootstrap.bundle.min.js') }}"></script>

@@ -1,9 +1,13 @@
 
+from flask.sessions import SecureCookieSessionInterface
 from flask import Flask, render_template, request, redirect, url_for, abort, jsonify, session
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 from bson import ObjectId
-from datetime import datetime, timezone
+from bson.errors import InvalidId
+from decimal import Decimal, InvalidOperation
+from zoneinfo import ZoneInfo
+from datetime import datetime, timezone, timedelta
 import os
 from dotenv import load_dotenv
 import hmac
@@ -41,6 +45,26 @@ load_dotenv(override=True)
 app = Flask(__name__)
 app.secret_key = os.environ["SECRET_KEY"]
 
+
+# Cookies independientes para la tienda y la plataforma empresarial.
+def es_business(req):
+    ruta = req.path.rstrip('/') or '/'
+    return (ruta == '/business' or ruta.startswith('/business/')
+            or ruta in {'/login', '/logout', '/admin', '/empleado', '/agregar'}
+            or ruta.startswith(('/admin/', '/empleado/', '/editar/', '/eliminar/'))
+            or (ruta.startswith('/api/') and req.method != 'GET'))
+
+class SesionesSeparadas(SecureCookieSessionInterface):
+    def get_cookie_name(self, app):
+        return 'ga_business_session' if es_business(request) else 'ga_cliente_session'
+
+app.session_interface = SesionesSeparadas()
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
+                  SESSION_COOKIE_SECURE=os.environ.get('RENDER') == 'true')
+
+@app.context_processor
+def contexto_portal():
+    return {'portal_business': es_business(request)}
 
 # WhatsApp oficial de G&A Sweet Dreams
 WHATSAPP_NEGOCIO = "529984925174"
@@ -120,6 +144,9 @@ def agregar_token_csrf():
 
 @app.before_request
 def verificar_csrf():
+    rutas_cliente = {"inicio", "catalogo", "agregar_carrito", "actualizar_carrito", "vaciar_carrito", "ver_carrito", "checkout", "finalizar_pedido", "mis_pedidos"}
+    if request.endpoint in rutas_cliente and session.get("rol") != "cliente":
+        session["rol"] = "cliente"
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
 
         if request.path.startswith("/api/") and not session.get("es_admin"):
@@ -167,8 +194,14 @@ def administrador_requerido(funcion):
 
 
 @app.route("/login", methods=["GET", "POST"])
+@app.route("/business/login", methods=["GET", "POST"])
 def login():
-    if session.get("es_admin"):
+    rol = request.args.get("rol", "admin")
+    if rol not in ("admin", "empleado"):
+        abort(404)
+    if rol == "empleado" and session.get("rol") == "empleado":
+        return redirect(url_for("panel_empleado"))
+    if rol == "admin" and session.get("es_admin"):
         return redirect(url_for("administracion"))
 
     error = None
@@ -177,34 +210,38 @@ def login():
         usuario = request.form.get("usuario", "").strip()
         contrasena = request.form.get("contrasena", "")
 
+        usuario_config = ADMIN_USUARIO if rol == "admin" else os.environ.get("EMPLEADO_USUARIO")
+        hash_config = ADMIN_PASSWORD_HASH if rol == "admin" else os.environ.get("EMPLEADO_PASSWORD_HASH")
         usuario_valido = (
-            ADMIN_USUARIO is not None
-            and hmac.compare_digest(usuario, ADMIN_USUARIO)
+            usuario_config is not None
+            and hmac.compare_digest(usuario, usuario_config)
         )
 
         contrasena_valida = (
-            ADMIN_PASSWORD_HASH is not None
+            hash_config is not None
             and check_password_hash(
-                ADMIN_PASSWORD_HASH,
+                hash_config,
                 contrasena
             )
         )
 
         if usuario_valido and contrasena_valida:
             session.clear()
-            session["es_admin"] = True
-            return redirect(url_for("administracion"))
+            session["rol"] = rol
+            session["usuario"] = usuario
+            session["es_admin"] = rol == "admin"
+            return redirect(url_for("administracion" if rol == "admin" else "panel_empleado"))
 
         error = "Usuario o contraseña incorrectos."
 
-    return render_template("login.html", error=error)
+    return render_template("login.html", error=error, rol=rol)
 
 
 @app.route("/logout", methods=["POST"])
-@administrador_requerido
+@app.route("/business/logout", methods=["POST"])
 def logout():
     session.clear()
-    return redirect(url_for("inicio"))
+    return redirect(url_for("business"))
 
 
 
@@ -230,6 +267,44 @@ base_datos = cliente[NOMBRE_BASE_DATOS]
 
 productos = base_datos["productos"]
 pedidos = base_datos["pedidos"]
+config_envios = base_datos["configuracion"]
+
+def tarifas_envio():
+    return config_envios.find_one({"_id": "envios"}) or {"tarifa": 4000, "minimo": 50000, "gratis": True}
+
+def resumen_envio(subtotal):
+    cfg = tarifas_envio()
+    modalidad = session.get("modalidad", "tienda")
+    envio = 0 if modalidad == "tienda" or (cfg["gratis"] and subtotal >= cfg["minimo"]) else cfg["tarifa"]
+    return dict(modalidad=modalidad, subtotal=subtotal, envio=envio, total=subtotal+envio, cfg=cfg)
+
+@app.route("/modalidad", methods=["GET", "POST"])
+def modalidad_entrega():
+    if session.get("rol") != "cliente":
+        session["rol"] = "cliente"
+    if request.method == "POST":
+        modalidad = request.form.get("modalidad")
+        if modalidad not in ("tienda", "domicilio"):
+            abort(400)
+        session["modalidad"] = modalidad
+        return redirect(url_for("catalogo"))
+    return render_template("modalidad.html", cfg=tarifas_envio())
+
+@app.route("/admin/envios", methods=["GET", "POST"])
+@administrador_requerido
+def administrar_envios():
+    if request.method == "POST":
+        from decimal import Decimal, InvalidOperation
+        try:
+            valores = [Decimal(request.form.get(k, ""))*100 for k in ("tarifa", "minimo")]
+            if any(not v.is_finite() or v < 0 or v > 100000000 or v != v.to_integral_value() for v in valores):
+                raise ValueError()
+        except (InvalidOperation, ValueError):
+            abort(400, description="Importes no válidos.")
+        config_envios.update_one({"_id": "envios"}, {"$set": {"tarifa": int(valores[0]), "minimo": int(valores[1]), "gratis": request.form.get("gratis") == "1"}}, upsert=True)
+        return redirect(url_for("administrar_envios"))
+    return render_template("envios.html", cfg=tarifas_envio())
+
 reservas = base_datos["reservas"]
 
 
@@ -349,6 +424,32 @@ def convertir_json(producto):
 
 # Página de bienvenida
 @app.route("/")
+def acceso():
+    session["rol"] = "cliente"
+    return redirect(url_for("inicio") if session.get("modalidad") else url_for("modalidad_entrega"))
+
+@app.route('/business')
+def business():
+    return render_template('acceso.html')
+
+@app.route('/business/reparto')
+def portal_reparto():
+    # No habilitar acceso hasta contar con cuentas y permisos individuales.
+    abort(404, description='El portal de reparto se habilitará en una fase posterior.')
+
+@app.route("/cliente", methods=["POST"])
+def entrar_cliente():
+    session["rol"] = "cliente"
+    return redirect(url_for("modalidad_entrega"))
+
+@app.route("/empleado")
+@app.route("/business/caja")
+def panel_empleado():
+    if session.get("rol") != "empleado":
+        return redirect(url_for("login", rol="empleado"))
+    return render_template("empleado.html", pedido=None)
+
+@app.route("/tienda")
 def inicio():
     destacados = list(
         productos.find({"estado": "Disponible"}).limit(4)
@@ -360,8 +461,21 @@ def inicio():
 
 
 # Catálogo público de la pastelería
+def disponibilidad_catalogo():
+    liberar_reservas_vencidas(cliente, productos, reservas)
+    return {str(p['_id']): {'cantidad': max(0, p.get('existencias', 0)-p.get('reservadas', 0)), 'estado': p.get('estado'), 'precio': isinstance(p.get('precio_centavos'), int)} for p in productos.find({}, {'existencias':1,'reservadas':1,'estado':1,'precio_centavos':1})}
+
+
+@app.route('/catalogo/disponibilidad')
+def consultar_disponibilidad():
+    respuesta = jsonify(disponibilidad_catalogo())
+    respuesta.headers['Cache-Control'] = 'no-store'
+    return respuesta
+
+
 @app.route("/catalogo")
 def catalogo():
+    liberar_reservas_vencidas(cliente, productos, reservas)
     lista = list(productos.find().sort("nombre", 1))
     return render_template(
         "catalogo.html",
@@ -382,47 +496,6 @@ def ficha_producto(id):
     )
     
 
-# Generar código QR para la ficha pública del producto
-@app.route("/qr/producto/<id>")
-def qr_producto(id):
-    # Verificar que el producto exista en MongoDB
-    producto = buscar_producto(id)
-
-    # Construir la dirección pública de la ficha
-    base_url = os.environ.get(
-        "APP_BASE_URL",
-        "https://ga-sweet-dreams-2.onrender.com"
-    ).rstrip("/")
-
-    url_ficha = f"{base_url}{url_for('ficha_producto', id=id)}"
-
-    # Generar el código QR
-    qr = qrcode.QRCode(
-        version=1,
-        error_correction=qrcode.constants.ERROR_CORRECT_M,
-        box_size=10,
-        border=4
-    )
-
-    qr.add_data(url_ficha)
-    qr.make(fit=True)
-
-    imagen = qr.make_image(
-        fill_color="black",
-        back_color="white"
-    )
-
-    # Guardar la imagen en memoria
-    buffer = io.BytesIO()
-    imagen.save(buffer, format="PNG")
-    buffer.seek(0)
-
-    return send_file(
-        buffer,
-        mimetype="image/png"
-    )
-
-
 # Agregar un producto al carrito
 @app.route("/carrito/agregar/<id>", methods=["POST"])
 def agregar_carrito(id):
@@ -430,7 +503,7 @@ def agregar_carrito(id):
 
     # Solo permitir productos disponibles y con precio
     if producto.get("estado") != "Disponible":
-        abort(400, description="Este producto no está disponible.")
+        return redirect(url_for("catalogo", sin_stock=1))
 
     if not isinstance(producto.get("precio_centavos"), int):
         abort(400, description="Este producto todavía no tiene precio.")
@@ -478,10 +551,7 @@ def agregar_carrito(id):
         abort(400, description=str(error))
 
     if not aceptada:
-        abort(
-            400,
-            description="No hay suficientes unidades disponibles."
-        )
+        return redirect(url_for("catalogo", sin_stock=1))
 
     # Actualizar el carrito solo después de reservar
     carrito[id] = cantidad_actual + cantidad
@@ -708,6 +778,7 @@ def ver_carrito():
         "carrito.html",
         productos_carrito=productos_carrito,
         total_centavos=total_centavos,
+        envio_info=resumen_envio(total_centavos),
         vencimientos={
             id_producto: fecha.isoformat()
             for id_producto, fecha in vencimientos.items()
@@ -755,6 +826,7 @@ def checkout():
 
     return render_template(
         "checkout.html",
+        modalidad=session.get("modalidad", "tienda"),
         vencimientos={
             id_producto: fecha.isoformat()
             for id_producto, fecha in vencimientos.items()
@@ -777,14 +849,15 @@ def finalizar_pedido():
     # Datos del formulario
     nombre = request.form.get("nombre", "").strip()
     telefono = request.form.get("telefono", "").strip()
-    direccion = request.form.get("direccion", "").strip()
+    modalidad = session.get("modalidad", "tienda")
+    direccion = request.form.get("direccion", "").strip() if modalidad == "domicilio" else ""
     fecha_entrega = request.form.get("fecha_entrega", "").strip()
     observaciones = request.form.get("observaciones", "").strip()
 
     # Validar datos del cliente
     if not (
         1 <= len(nombre) <= 100
-        and 1 <= len(direccion) <= 300
+        and (modalidad == "tienda" or 1 <= len(direccion) <= 300)
         and len(observaciones) <= 500
         and re.fullmatch(r"\+?[0-9\s()-]{10,20}", telefono)
     ):
@@ -797,7 +870,7 @@ def finalizar_pedido():
     except ValueError:
         abort(400, description="Fecha de entrega no válida.")
 
-    if fecha_solicitada < datetime.now().date():
+    if fecha_solicitada < datetime.now(ZoneInfo("America/Cancun")).date():
         abort(400, description="La fecha no puede ser anterior a hoy.")
 
     # Preparar los productos del pedido
@@ -850,13 +923,20 @@ def finalizar_pedido():
     # Documento que se guardará en MongoDB
     nuevo_pedido = {
         "token_confirmacion": token_pedido,
+        "qr_token": secrets.token_urlsafe(32),
+        "folio": "GA-" + secrets.token_hex(10).upper(),
+        "pase_estado": "ACTIVO",
+        "pase_vence": (datetime.combine(fecha_solicitada + timedelta(days=1), datetime.min.time(), tzinfo=ZoneInfo("America/Cancun"))).astimezone(timezone.utc),
         "nombre": nombre,
         "telefono": telefono,
         "direccion": direccion,
         "fecha_entrega": fecha_entrega,
         "observaciones": observaciones,
         "productos": detalle,
-        "total_centavos": total_centavos,
+        "subtotal_centavos": total_centavos,
+        "modalidad": modalidad,
+        "envio_centavos": (envio_info := resumen_envio(total_centavos))["envio"],
+        "total_centavos": envio_info["total"],
         "estado": "Pendiente",
 
         "mensaje_admin": "",
@@ -932,6 +1012,7 @@ def pedido_confirmado(id, token):
     if not pedido:
         abort(404, description="Pedido no encontrado.")
 
+    pedido = actualizar_vencimiento(pedido)
     # Preparar mensaje para WhatsApp
     lineas_productos = []
 
@@ -971,6 +1052,74 @@ def pedido_confirmado(id, token):
 
 
 
+def actualizar_vencimiento(pedido):
+    if pedido.get("pase_estado") == "ACTIVO" and pedido["pase_vence"] <= datetime.now(timezone.utc):
+        pedidos.update_one({"_id": pedido["_id"], "pase_estado": "ACTIVO"}, {"$set": {"pase_estado": "VENCIDO"}})
+        return pedidos.find_one({"_id": pedido["_id"]})
+    return pedido
+
+@app.route("/pedido/qr/<id>/<token>")
+def qr_pedido(id, token):
+    try:
+        pedido = pedidos.find_one({"_id": ObjectId(id), "token_confirmacion": token})
+    except (InvalidId, TypeError):
+        abort(404)
+    if not pedido or actualizar_vencimiento(pedido).get("pase_estado") != "ACTIVO":
+        abort(404)
+    imagen = qrcode.make("GA:" + pedido["qr_token"])
+    buffer = io.BytesIO()
+    imagen.save(buffer, format="PNG")
+    buffer.seek(0)
+    respuesta = send_file(buffer, mimetype="image/png", max_age=0)
+    respuesta.headers["Cache-Control"] = "no-store"
+    return respuesta
+
+@app.route("/empleado/consultar", methods=["POST"])
+def consultar_pase():
+    if session.get("rol") != "empleado":
+        abort(403)
+    codigo = request.form.get("codigo", "").strip().removeprefix("GA:")
+    pedido = pedidos.find_one({"qr_token": codigo}) if 40 <= len(codigo) <= 50 else None
+    if not pedido:
+        return render_template("empleado.html", pedido=None, aviso="Código inexistente o inválido.")
+    return render_template("empleado.html", pedido=actualizar_vencimiento(pedido))
+
+@app.route("/empleado/entregar", methods=["POST"])
+def entregar_pase():
+    if session.get("rol") != "empleado":
+        abort(403)
+    codigo = request.form.get("codigo", "")
+    pedido = pedidos.find_one({"qr_token": codigo})
+    if not pedido:
+        abort(404)
+    pedido = actualizar_vencimiento(pedido)
+    if pedido.get("pase_estado") != "ACTIVO" or pedido["estado"] != "Aceptado":
+        return render_template("empleado.html", pedido=pedido, aviso="El pedido no está habilitado para entrega.")
+    metodo = request.form.get("metodo")
+    total = pedido["total_centavos"]
+    if metodo == "efectivo":
+        try:
+            monto = Decimal(request.form.get("monto", "")) * 100
+            if not monto.is_finite() or monto != monto.to_integral_value() or not total <= monto <= 100000000:
+                raise ValueError()
+            recibido = int(monto)
+        except (InvalidOperation, ValueError):
+            return render_template("empleado.html", pedido=pedido, aviso="Importe de efectivo inválido o insuficiente.")
+    elif metodo == "tarjeta":
+        recibido = total
+    else:
+        abort(400)
+    ahora = datetime.now(timezone.utc)
+    resultado = pedidos.update_one({"_id": pedido["_id"], "pase_estado": "ACTIVO", "estado": "Aceptado", "pase_vence": {"$gt": ahora}}, {"$set": {"pase_estado": "UTILIZADO", "estado": "Entregado", "fecha_actualizacion": ahora, "fecha_validacion": ahora, "pago": {"metodo": metodo, "total_centavos": total, "recibido_centavos": recibido, "cambio_centavos": recibido-total, "empleado": session.get("usuario"), "fecha": ahora}}})
+    return render_template("empleado.html", pedido=actualizar_vencimiento(pedidos.find_one({"_id": pedido["_id"]})), aviso="Pago y entrega registrados." if resultado.modified_count else "No se registró: el estado del pedido cambió.")
+
+@app.after_request
+def proteger_pases(respuesta):
+    if request.path.startswith(("/pedido/", "/empleado")):
+        respuesta.headers["Cache-Control"] = "no-store"
+        respuesta.headers["Referrer-Policy"] = "no-referrer"
+    return respuesta
+
 # Consultar los pedidos del cliente
 @app.route("/mis-pedidos")
 def mis_pedidos():
@@ -1005,6 +1154,7 @@ def mis_pedidos():
 
 # Panel de administración
 @app.route("/admin")
+@app.route("/business/admin")
 @administrador_requerido
 def administracion():
     lista = list(productos.find().sort("nombre", 1))
@@ -1022,9 +1172,9 @@ def administracion():
 def administrar_pedidos():
 
     # Consultar pedidos del más reciente al más antiguo
-    lista_pedidos = list(
-        pedidos.find().sort("fecha_registro", -1)
-    )
+    modalidad = request.args.get("modalidad", "")
+    filtro = {"modalidad": modalidad} if modalidad in ("tienda", "domicilio") else {}
+    lista_pedidos = list(pedidos.find(filtro).sort("fecha_registro", -1))
 
     return render_template(
         "admin_pedidos.html",
@@ -1046,7 +1196,7 @@ def actualizar_estado_pedido(id):
     accion = request.form.get("accion", "").strip()
     mensaje = request.form.get("mensaje", "").strip()
 
-    if accion not in ("aceptar", "rechazar", "entregar"):
+    if accion not in ("aceptar", "rechazar"):
         abort(400, description="Acción no válida.")
 
     if len(mensaje) > 500:
@@ -1073,6 +1223,8 @@ def actualizar_estado_pedido(id):
         "fecha_actualizacion": datetime.now(timezone.utc)
     }
 
+    if accion == "rechazar":
+        cambios["pase_estado"] = "CANCELADO"
     if accion in ("aceptar", "rechazar"):
         cambios["mensaje_admin"] = mensaje
 

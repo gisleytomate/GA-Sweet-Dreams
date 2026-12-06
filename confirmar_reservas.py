@@ -152,7 +152,10 @@ def confirmar_pedido_con_reservas(
 
         if (
             len(detalles) != len(carrito)
-            or nuevo_pedido.get("total_centavos") != total_calculado
+            or type(nuevo_pedido.get("envio_centavos", 0)) is not int
+            or nuevo_pedido.get("envio_centavos", 0) < 0
+            or nuevo_pedido.get("subtotal_centavos", total_calculado) != total_calculado
+            or nuevo_pedido.get("total_centavos") != total_calculado + nuevo_pedido.get("envio_centavos", 0)
         ):
             raise ReservaNoDisponible(
                 "El total del pedido no coincide con los productos."

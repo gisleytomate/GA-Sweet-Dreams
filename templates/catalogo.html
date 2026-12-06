@@ -95,6 +95,7 @@
             } %}
 
             {% for producto in productos %}
+            {% set disponibles = [producto.get("existencias",0)-producto.get("reservadas",0),0]|max %}
 
             {% set imagen = imagenes.get(
                 producto.categoria, 'postres.jpeg'
@@ -103,7 +104,7 @@
             <div class="col-12 col-sm-6 col-lg-3 fila-producto"
                  data-nombre="{{ producto.nombre|lower }}"
                  data-categoria="{{ producto.categoria }}"
-                 data-estado="{{ producto.estado }}">
+                 data-id="{{ producto._id }}" data-estado="{{ 'Agotado' if producto.estado == 'Disponible' and disponibles == 0 else producto.estado }}">
 
                 <article class="card sweet-product-card h-100">
 
@@ -148,85 +149,27 @@ onerror="this.onerror=null; this.src=this.dataset.fallback;">
                         </p>
 
                         <div class="mb-3">
-                            {% if producto.estado == 'Disponible' %}
-                            <span class="badge bg-success">
-                                Disponible
-                            </span>
-                            {% elif producto.estado == 'Agotado' %}
-                            <span class="badge bg-danger">
-                                Agotado
-                            </span>
-                            {% else %}
-                            <span class="badge bg-warning text-dark">
-                                Por encargo
-                            </span>
-                            {% endif %}
+                            <span class="badge stock-etiqueta"></span>
+                            <p class="small text-muted stock-cantidad mb-0"></p>
                         </div>
-
                         <div class="mt-auto">
-                            
-                            {% if producto.estado == 'Disponible' %}
-                            {% if producto.precio_centavos is defined %}
-                            
-                            <form method="post"
-                            action="{{ url_for('agregar_carrito', id=producto._id) }}">
-                            
-                            <input type="hidden"
-                            name="_csrf_token"
-                            value="{{ csrf_token() }}">
-                            
-                            <div class="mb-3">
-                                <label for="cantidad-{{ producto._id }}"
-                                class="form-label">
-                                Cantidad:
-                            </label>
-                            
-                            <input type="number"
-                            id="cantidad-{{ producto._id }}"
-                            name="cantidad"
-                            class="form-control text-center"
-                            value="1"
-                            min="1"
-                            max="99"
-                            step="1"
-                            required>
+                            <form method="post" class="stock-form" action="{{ url_for('agregar_carrito', id=producto._id) }}">
+                                <input type="hidden" name="_csrf_token" value="{{ csrf_token() }}">
+                                <div class="mb-3 stock-control">
+                                    <label for="cantidad-{{ producto._id }}" class="form-label">Cantidad:</label>
+                                    <input type="number" id="cantidad-{{ producto._id }}" name="cantidad" class="form-control text-center" value="1" min="1" max="{{ [disponibles,99]|min }}" required>
+                                </div>
+                                <button type="submit" class="btn btn-dorado w-100 stock-boton" disabled>No disponible</button>
+                            </form>
                         </div>
-                        
-                        <button type="submit"
-                        class="btn btn-dorado w-100">
-                        🛒 Agregar al carrito
-                    </button>
-                </form>
-
-                    
-                    {% else %}
-                    <button type="button"
-                    class="btn btn-secondary w-100"
-                    disabled>
-                    Precio por definir
-                </button>
-                
-                {% endif %}
-
-                            {% elif producto.estado == 'Agotado' %}
-                            <button class="btn btn-secondary w-100"
-                                    disabled>
-                                Producto agotado
-                            </button>
-                            {% else %}
-                            <button class="btn btn-outline-rosa w-100"
-                                    disabled>
-                                Disponible por encargo
-                            </button>
-                            {% endif %}
-                        </div>
+                        <script type="application/json" class="stock-inicial">{{ {'cantidad': disponibles, 'estado': producto.estado, 'precio': producto.precio_centavos is defined}|tojson }}</script>
 
                     </div>
                     
-                    <!-- Botón para consultar la ficha y el código QR -->
+                    <!-- Botón para consultar la ficha -->
                      <a href="{{ url_for('ficha_producto', id=producto._id) }}"
                      class="btn btn-outline-rosa w-100 mt-3">
-                     Ver ficha y QR
+                     Ver detalles
                     </a>
 
 
@@ -248,6 +191,7 @@ onerror="this.onerror=null; this.src=this.dataset.fallback;">
     </div>
 </section>
 
+{% if request.args.get("sin_stock") %}<div class="container"><p class="alert alert-warning" role="alert">La disponibilidad cambió. Selecciona las unidades disponibles.</p></div>{% endif %}
 <script>
 document.addEventListener("DOMContentLoaded", function () {
     const buscador = document.getElementById("buscarPostre");
@@ -295,6 +239,41 @@ document.addEventListener("DOMContentLoaded", function () {
     categoria.addEventListener("change", filtrarProductos);
     estado.addEventListener("change", filtrarProductos);
 
+    function actualizarFila(fila, info) {
+        const n = info.cantidad;
+        const activo = info.estado === 'Disponible' && n > 0 && info.precio;
+        const etiqueta = fila.querySelector('.stock-etiqueta');
+        const boton = fila.querySelector('.stock-boton');
+        const input = fila.querySelector('input[name="cantidad"]');
+        const agotado = info.estado === 'Agotado' || (info.estado === 'Disponible' && n === 0);
+        fila.dataset.estado = agotado ? 'Agotado' : info.estado;
+        etiqueta.textContent = agotado ? 'No disponible' : info.estado === 'Por encargo' ? 'Por encargo' : n <= 3 ? 'Pocas unidades' : 'Disponible';
+        etiqueta.className = 'badge stock-etiqueta ' + (agotado ? 'bg-danger' : info.estado === 'Por encargo' || n <= 3 ? 'bg-warning text-dark' : 'bg-success');
+        fila.querySelector('.stock-cantidad').textContent = (agotado ? 0 : n) + ' unidades disponibles';
+        boton.disabled = !activo;
+        boton.textContent = activo ? 'Agregar al carrito' : agotado ? 'No disponible' : !info.precio ? 'Precio por definir' : 'Por encargo';
+        boton.className = 'btn w-100 stock-boton ' + (activo ? 'btn-dorado' : 'btn-secondary');
+        input.disabled = !activo;
+        fila.querySelector('.stock-control').hidden = !activo;
+        input.max = Math.min(n,99);
+        if (activo) input.value = Math.max(1, Math.min(Number(input.value)||1, Number(input.max)));
+    }
+    filas.forEach(fila => actualizarFila(fila, JSON.parse(fila.querySelector('.stock-inicial').textContent)));
+    let consultando = false;
+    async function refrescarStock() {
+        if (consultando) return;
+        consultando = true;
+        try {
+            const r = await fetch({{ url_for('consultar_disponibilidad')|tojson }}, {cache:'no-store'});
+            if (!r.ok) return;
+            const datos = await r.json();
+            filas.forEach(fila => actualizarFila(fila, datos[fila.dataset.id] || {cantidad:0,estado:'Agotado',precio:false}));
+            filtrarProductos();
+        } catch (e) { /* El servidor conserva la validación al reservar. */ }
+        finally { consultando = false; }
+    }
+    setInterval(refrescarStock, 5000);
+    window.addEventListener('focus', refrescarStock);
     filtrarProductos();
 });
 </script>

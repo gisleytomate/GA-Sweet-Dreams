@@ -2,6 +2,7 @@
 {% extends "base.html" %}
 
 {% block contenido %}
+<div class="container mt-4 d-flex flex-wrap gap-2"><a class="btn btn-dorado" href="{{ url_for('administrar_pedidos') }}">Todos</a><a class="btn btn-dorado" href="{{ url_for('administrar_pedidos', modalidad='tienda') }}">Recoger en pastelería</a><a class="btn btn-dorado" href="{{ url_for('administrar_pedidos', modalidad='domicilio') }}">Domicilio</a></div>
 
 <div class="container py-5">
 
@@ -85,7 +86,7 @@
 
                 <div class="text-end">
                     <h4 class="sweet-heading">
-                        Total:
+                        <span class="d-block small">Modalidad: {{ pedido.get('modalidad', 'Sin especificar') }} · Envío: ${{ '%.2f'|format(pedido.get('envio_centavos', 0)/100) }}</span>Total:
                         ${{ "%.2f"|format(
                             pedido.total_centavos / 100
                         ) }} MXN
@@ -156,23 +157,7 @@
             pendiente de entrega.
         </div>
         
-        <form method="post"
-        action="{{ url_for('actualizar_estado_pedido', id=pedido._id) }}">
-        
-        <input type="hidden"
-        name="_csrf_token"
-        value="{{ csrf_token() }}">
-        
-        <input type="hidden"
-        name="accion"
-        value="entregar">
-        
-        <button type="submit"
-        class="btn btn-primary"
-        onclick="return confirm('¿Confirmas que este pedido ya fue entregado?');">
-        📦 Marcar como entregado
-    </button>
-</form>
+<p>La entrega se confirma desde el panel de empleado con el pase digital.</p>
 </div>
 
 {% elif pedido.estado == "Rechazado" %}
@@ -184,7 +169,7 @@
 {% elif pedido.estado == "Entregado" %}
 
 <div class="alert alert-primary mt-4">
-    📦 Este pedido ya fue entregado.
+    📦 Este pedido ya fue entregado. {% if pedido.get("pago") %} Pago: {{ pedido.pago.metodo }} · ${{ "%.2f"|format(pedido.pago.total_centavos/100) }} MXN{% endif %}
 </div>
 
 {% endif %}

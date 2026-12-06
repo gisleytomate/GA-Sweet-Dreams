@@ -167,9 +167,15 @@
                 <hr>
 
                 <div class="text-end mt-4">
+                    <p>Modalidad: {{ 'Domicilio' if envio_info.modalidad == 'domicilio' else 'Recoger en pastelería' }} · <a href="{{ url_for('modalidad_entrega') }}">Cambiar</a></p>
+                    <p>Subtotal: ${{ '%.2f'|format(envio_info.subtotal/100) }}</p>
+                    <p>Envío: {{ 'Gratis' if not envio_info.envio else '$%.2f'|format(envio_info.envio/100) }}</p>
+                    {% if envio_info.modalidad == 'domicilio' and envio_info.cfg.gratis and envio_info.subtotal < envio_info.cfg.minimo %}
+                    <p>Te faltan ${{ '%.2f'|format((envio_info.cfg.minimo-envio_info.subtotal)/100) }} para envío gratis.</p>
+                    <progress max="{{ envio_info.cfg.minimo }}" value="{{ envio_info.subtotal }}" style="width:100%"></progress>{% endif %}
                     <h3 class="sweet-heading">
                         Total:
-                        ${{ "%.2f"|format(total_centavos / 100) }}
+                        ${{ "%.2f"|format(envio_info.total / 100) }}
                         MXN
                     </h3>
                 </div>

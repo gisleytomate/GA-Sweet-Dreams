@@ -76,7 +76,7 @@
                 <hr>
 
                 <h5 class="text-end">
-                    Total:
+                    <span class="d-block small">Modalidad: {{ pedido.get('modalidad', 'Sin especificar') }} · Envío: ${{ '%.2f'|format(pedido.get('envio_centavos', 0)/100) }}</span>Total:
                     ${{ "%.2f"|format(
                         pedido.total_centavos / 100
                     ) }} MXN
