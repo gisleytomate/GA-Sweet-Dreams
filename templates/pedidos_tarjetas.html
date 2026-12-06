@@ -1,0 +1,25 @@
+{% for modalidad in ['tienda','domicilio'] %}
+<section data-order-panel="{{ modalidad }}" {% if modalidad == 'domicilio' %}hidden{% endif %}>
+{% set ns = namespace(count=0) %}
+{% for pedido in lista_pedidos if pedido.get('modalidad','tienda') == modalidad %}
+{% set ns.count = ns.count + 1 %}
+{% set delivery = modalidad == 'domicilio' %}
+{% set pasos = [('recibido','Recibido'),('aceptado','Aceptado'),('preparando','En preparación'),('listo','Listo para reparto'),('asignado','Repartidor asignado'),('recolectado','Recolectado'),('en_camino','En camino'),('entregado','Entregado')] if delivery else [('recibido','Recibido'),('aceptado','Aceptado'),('preparando','En preparación'),('listo','Listo para recoger'),('entregado','Entregado')] %}
+{% set estado = pedido.get('estado','Pendiente') %}
+{% set cancelado = estado in ['Rechazado','Cancelado'] %}
+{% set actual = 'entregado' if estado == 'Entregado' else (pedido.get('seguimiento_estado') if pedido.get('seguimiento_estado') not in [none,'recibido'] else ('aceptado' if estado == 'Aceptado' else 'recibido')) %}
+{% set progreso = namespace(index=0,label='Recibido') %}
+{% for clave, etiqueta in pasos %}{% if clave == actual %}{% set progreso.index = loop.index0 %}{% set progreso.label = etiqueta %}{% endif %}{% endfor %}
+<article class="sweet-order-card mb-4">
+<header class="d-flex flex-wrap justify-content-between align-items-center gap-2"><div><span class="sweet-eyebrow">{{ 'DELIVERY' if delivery else 'PICK UP' }}</span><h2 class="h5 mb-1">Pedido {{ pedido.get('folio') or pedido._id }}</h2><small>Fecha solicitada: {{ pedido.fecha_entrega }}</small></div><span class="sweet-state {{ 'sweet-state-error' if cancelado else '' }}">{{ estado if cancelado else progreso.label }}</span></header>
+{% if not cancelado %}<ol class="sweet-tracking" aria-label="Progreso del pedido">{% for clave, etiqueta in pasos %}<li class="{{ 'complete' if loop.index0 < progreso.index else ('current' if loop.index0 == progreso.index else '') }}" {% if loop.index0 == progreso.index %}aria-current="step"{% endif %}><span>{{ '✓' if loop.index0 < progreso.index else loop.index }}</span><small>{{ etiqueta }}</small></li>{% endfor %}</ol>{% else %}<p class="alert alert-danger mt-3">Este pedido no continuará su proceso.</p>{% endif %}
+{% if delivery and pedido.get('direccion') %}<p class="sweet-address">Entrega: {{ pedido.direccion }}</p>{% endif %}
+{% if delivery and pedido.get('repartidor_nombre') %}<p>Repartidor: {{ pedido.repartidor_nombre }}</p>{% endif %}
+<div class="sweet-order-items">{% for producto in pedido.productos %}<div class="d-flex justify-content-between gap-2"><span>{{ producto.nombre }} × {{ producto.cantidad }}</span><strong>${{ '%.2f'|format(producto.subtotal_centavos/100) }}</strong></div>{% endfor %}</div>
+{% if pedido.get('mensaje_admin') %}<p class="alert alert-light mt-3">{{ pedido.mensaje_admin }}</p>{% endif %}
+<footer class="d-flex flex-wrap align-items-center justify-content-between gap-3 mt-3"><div><small>Envío: ${{ '%.2f'|format(pedido.get('envio_centavos',0)/100) }}</small><div class="sweet-total">${{ '%.2f'|format(pedido.total_centavos/100) }} MXN</div></div>{% if pedido.get('token_confirmacion') %}<a class="btn btn-dorado" href="{{ url_for('pedido_confirmado',id=pedido._id,token=pedido.token_confirmacion) }}">Ver pase y detalles</a>{% endif %}</footer>
+</article>
+{% endfor %}
+{% if ns.count == 0 %}<div class="sweet-order-card text-center py-5"><div class="sweet-empty-heart">♡</div><h2 class="h4">Aún no tienes pedidos {{ 'a domicilio' if modalidad == 'domicilio' else 'para recoger' }}</h2><p>Tu próximo antojo te espera.</p><a class="btn btn-dorado" href="{{ url_for('catalogo') }}">Explorar postres</a></div>{% endif %}
+</section>
+{% endfor %}

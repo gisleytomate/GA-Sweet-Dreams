@@ -1,232 +1,7 @@
-
-{% extends "base.html" %}
-
-{% block contenido %}
-
-
-<!-- Acceso al historial de pedidos -->
-<div class="container mt-4 mb-3">
-
-    <div class="d-flex justify-content-end">
-
-        <a href="{{ url_for('mis_pedidos') }}"
-           class="btn btn-dorado px-4 py-2">
-
-            📦 Mis pedidos
-
-        </a>
-
-    </div>
-
-</div>
-
-
-<div class="container py-5">
-
-    <div class="text-center mb-5">
-        <h1 class="sweet-heading">
-            🛒 Mi carrito de compras
-        </h1>
-        <p class="text-muted">
-            Tus dulces favoritos en un solo lugar.
-        </p>
-    </div>
-
-    {% if productos_carrito %}
-
-    <!-- Contador de reservas -->
-     <div class="card mb-4"
-     style="border: 2px solid #e8b8c8;
-     border-radius: 18px;
-     background: #fff5f8;">
-
-     <div class="card-body text-center p-4">
-        <h4 style="color: #b8860b;">
-            ⏳ Tiempo restante de tu reserva
-        </h4>
-
-        <h2 id="contador-reserva"
-        style="color: #c45c85;
-        font-weight: bold;
-        font-size: 2.5rem;">
-        --:--
-    </h2>
-
-    <p id="mensaje-reserva"
-    class="mb-0 text-muted">
-    Tus postres están apartados temporalmente.
-    Finaliza tu compra antes de que termine el tiempo.
-</p>
-</div>
-</div>
-<!-- Fechas reales de vencimiento desde MongoDB -->
-<script id="datos-vencimientos" type="application/json">
-    {{ vencimientos | tojson }}
-</script>
-
-
-        <div class="card sweet-card">
-            <div class="card-body p-4">
-
-                {% for item in productos_carrito %}
-
-                    <div class="row align-items-center g-3 py-3">
-
-                        <div class="col-md-5">
-                            <h5>{{ item.nombre }}</h5>
-                            <p class="text-muted mb-0">
-                                Precio:
-                                ${{ "%.2f"|format(item.precio_centavos / 100) }}
-                                MXN
-                            </p>
-                        </div>
-
-
-                        <div class="col-md-3 text-center">
-
-                            <div class="d-flex justify-content-center align-items-center gap-2">
-
-                                <!-- Disminuir cantidad -->
-                                 <form method="post"
-                                 action="{{ url_for('actualizar_carrito', id=item.id) }}">
-
-                                 <input type="hidden"
-                                 name="_csrf_token"
-                                 value="{{ csrf_token() }}">
-
-                                 <input type="hidden"
-                                 name="accion"
-                                 value="disminuir">
-
-                                 <button type="submit"
-                                 class="btn btn-outline-secondary btn-sm">
-                                 −
-                                </button>
-                            </form>
-
-                            <!-- Cantidad actual -->
-                             <span class="fw-bold">
-                                {{ item.cantidad }}
-                            </span>
-
-                            <!-- Aumentar cantidad -->
-                             <form method="post"
-                             action="{{ url_for('actualizar_carrito', id=item.id) }}">
-
-                             <input type="hidden"
-                             name="_csrf_token"
-                             value="{{ csrf_token() }}">
-
-                             <input type="hidden"
-                             name="accion"
-                             value="aumentar">
-
-                             <button type="submit"
-                             class="btn btn-outline-secondary btn-sm">
-                             +
-                            </button>
-                        </form>
-                    </div>
-
-                    <!-- Eliminar producto del carrito -->
-                     <form method="post"
-                     action="{{ url_for('actualizar_carrito', id=item.id) }}"
-                     class="mt-2">
-
-                     <input type="hidden"
-                     name="_csrf_token"
-                     value="{{ csrf_token() }}">
-
-                     <input type="hidden"
-                     name="accion"
-                     value="eliminar">
-
-                     <button type="submit"
-                     class="btn btn-outline-danger btn-sm">
-                     🗑️ Eliminar
-                    </button>
-                </form>
-            </div>
-
-
-                        <div class="col-md-5 text-md-end">
-                            <strong style="color: #b8860b;">
-                                ${{ "%.2f"|format(item.subtotal_centavos / 100) }}
-                                MXN
-                            </strong>
-                        </div>
-
-                    </div>
-
-                    {% if not loop.last %}
-                        <hr>
-                    {% endif %}
-
-                {% endfor %}
-
-                <hr>
-
-                <div class="text-end mt-4">
-                    <p>Modalidad: {{ 'Domicilio' if envio_info.modalidad == 'domicilio' else 'Recoger en pastelería' }} · <a href="{{ url_for('modalidad_entrega') }}">Cambiar</a></p>
-                    <p>Subtotal: ${{ '%.2f'|format(envio_info.subtotal/100) }}</p>
-                    <p>Envío: {{ 'Gratis' if not envio_info.envio else '$%.2f'|format(envio_info.envio/100) }}</p>
-                    {% if envio_info.modalidad == 'domicilio' and envio_info.cfg.gratis and envio_info.subtotal < envio_info.cfg.minimo %}
-                    <p>Te faltan ${{ '%.2f'|format((envio_info.cfg.minimo-envio_info.subtotal)/100) }} para envío gratis.</p>
-                    <progress max="{{ envio_info.cfg.minimo }}" value="{{ envio_info.subtotal }}" style="width:100%"></progress>{% endif %}
-                    <h3 class="sweet-heading">
-                        Total:
-                        ${{ "%.2f"|format(envio_info.total / 100) }}
-                        MXN
-                    </h3>
-                </div>
-
-                <!-- Botón para vaciar el carrito -->
-                 <div class="text-end mt-3">
-                    <form method="post"
-                    action="{{ url_for('vaciar_carrito') }}"
-                    onsubmit="return confirm('¿Seguro que deseas vaciar todo tu carrito?');">
-
-                    <input type="hidden"
-                    name="_csrf_token"
-                    value="{{ csrf_token() }}">
-
-                    <button type="submit"
-                    class="btn btn-outline-danger">
-                    🗑️ Vaciar carrito
-                </button>
-            </form>
-        </div>
-        <!-- Botón para finalizar la compra -->
-         <div class="text-end mt-3">
-            <a href="{{ url_for('checkout') }}"
-            class="btn btn-dorado px-4">
-            💗 Finalizar compra
-        </a>
-    </div>
-</div>
-</div>
-
-    {% else %}
-
-        <div class="text-center py-5">
-            <h3>🧁 Tu carrito está vacío</h3>
-            <p class="text-muted">
-                ¡Explora nuestros postres y elige tus favoritos!
-            </p>
-        </div>
-
-    {% endif %}
-
-    <div class="text-center mt-4">
-        <a href="{{ url_for('catalogo') }}"
-           class="btn btn-dorado">
-            🍰 Seguir comprando
-        </a>
-    </div>
-
-</div>
-
-
+{% extends "base.html" %}{% block contenido %}
+<section class="container py-5 sweet-cart-page"><header class="mb-4"><span class="sweet-eyebrow">SWEET MOMENTS</span><h1 class="sweet-heading">Mi dulce carrito</h1><p class="text-muted">Pequeños antojos, grandes momentos.</p></header>
+{% if productos_carrito %}<div class="sweet-cart-layout"><div><div class="sweet-panel mb-3"><div class="d-flex justify-content-between align-items-center gap-3"><strong>Tus postres están reservados</strong><strong id="contador-reserva" class="sweet-clock">--:--</strong></div><div class="sweet-time-track"><div id="sweet-time-bar"></div></div><small id="mensaje-reserva">Finaliza tu compra antes de que termine el tiempo.</small></div><script id="datos-vencimientos" type="application/json">{{ vencimientos|tojson }}</script>
+{% for item in productos_carrito %}<article class="sweet-panel carrito-item sweet-cart-item mb-3" data-id="{{ item.id }}" data-cantidad="{{ item.cantidad }}"><div class="sweet-cart-product"><img class="sweet-cart-photo" src="{{ url_for('static',filename=('uploads/' ~ item.imagen) if item.imagen else 'imagenes/postres.jpeg') }}" onerror="this.onerror=null;this.src='{{ url_for('static',filename='imagenes/postres.jpeg') }}'" alt=""><div><h2>{{ item.nombre }}</h2><p class="mb-1 text-muted">${{ '%.2f'|format(item.precio_centavos/100) }} MXN por unidad</p><small class="carrito-stock {{ 'text-success' if item.adicionales else 'text-danger' }}">{% if item.adicionales %}{{ item.adicionales }} {{ 'unidad adicional disponible' if item.adicionales==1 else 'unidades adicionales disponibles' }}{% else %}Existencias insuficientes para agregar más. Tus unidades siguen reservadas.{% endif %}</small></div></div><div class="sweet-cart-actions"><div class="sweet-quantity">{% for accion,signo in [('disminuir','−'),('aumentar','+')] %}{% if loop.last %}<strong>{{ item.cantidad }}</strong>{% endif %}<form method="post" action="{{ url_for('actualizar_carrito',id=item.id) }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="accion" value="{{ accion }}"><button class="btn sweet-qty {{ 'carrito-mas' if loop.last else '' }}" aria-label="{{ accion }} cantidad" {% if loop.last and not item.adicionales %}disabled{% endif %}>{{ signo }}</button></form>{% endfor %}</div><form method="post" action="{{ url_for('actualizar_carrito',id=item.id) }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="accion" value="eliminar"><button class="btn sweet-remove">Eliminar</button></form><strong class="sweet-total">${{ '%.2f'|format(item.subtotal_centavos/100) }}</strong></div></article>{% endfor %}</div><aside class="sweet-panel sweet-cart-summary"><span class="sweet-eyebrow">TU COMPRA</span><h2>Resumen</h2><div class="d-flex justify-content-between"><span>Productos</span><strong>{{ productos_carrito|sum(attribute='cantidad') }}</strong></div><div class="d-flex justify-content-between mt-3"><span>Entrega</span><small>Por seleccionar</small></div><hr><div class="d-flex justify-content-between align-items-center"><strong>Subtotal</strong><strong class="sweet-total">${{ '%.2f'|format(total_centavos/100) }}</strong></div><small>Importes en MXN</small><a class="btn btn-dorado w-100 mt-4" href="{{ url_for('checkout') }}">Elegir entrega y continuar →</a><form method="post" action="{{ url_for('vaciar_carrito') }}" onsubmit="return confirm('¿Vaciar todo tu carrito?');"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="btn sweet-remove w-100 mt-2">Vaciar carrito</button></form></aside></div>{% else %}<div class="sweet-panel text-center py-5"><h2>Tu carrito está vacío</h2><p>Encuentra tu próximo antojo en el catálogo.</p></div>{% endif %}<div class="d-flex flex-wrap justify-content-center gap-3 mt-4"><a class="btn btn-dorado" href="{{ url_for('catalogo') }}">Seguir comprando</a><a class="btn btn-outline-secondary" href="{{ url_for('mis_pedidos') }}">Mis pedidos</a></div></section>
 <script>
 document.addEventListener("DOMContentLoaded", function () {
     const contador = document.getElementById("contador-reserva");
@@ -263,6 +38,8 @@ document.addEventListener("DOMContentLoaded", function () {
             String(minutos).padStart(2, "0") + ":" +
             String(segundos).padStart(2, "0");
 
+        const barra = document.getElementById("sweet-time-bar");
+        if (barra) barra.style.width = Math.min(100, restante / 300 * 100) + "%";
         if (restante <= 0) {
             contador.textContent = "00:00";
             mensaje.textContent =
@@ -279,6 +56,23 @@ document.addEventListener("DOMContentLoaded", function () {
         }
     }
 
+    async function actualizarStock() {
+        try {
+            const r = await fetch({{ url_for('consultar_disponibilidad')|tojson }}, {cache:'no-store'});
+            if (!r.ok) return;
+            const datos = await r.json();
+            document.querySelectorAll('.carrito-item').forEach(fila => {
+                const info = datos[fila.dataset.id];
+                const n = info && info.estado === 'Disponible' && info.precio ? Math.max(0, Math.min(info.cantidad, 99-Number(fila.dataset.cantidad))) : 0;
+                fila.querySelector('.carrito-mas').disabled = !n;
+                const texto = fila.querySelector('.carrito-stock');
+                texto.textContent = n ? `${n} ${n === 1 ? "unidad adicional disponible" : "unidades adicionales disponibles"}` : 'Existencias insuficientes para agregar más. Tus unidades siguen reservadas hasta el vencimiento.';
+                texto.classList.toggle('text-danger', !n);
+                texto.classList.toggle('text-success', !!n);
+            });
+        } catch(e) {}
+    }
+    setInterval(actualizarStock, 5000);
     actualizarContador();
     setInterval(actualizarContador, 1000);
 });

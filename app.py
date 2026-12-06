@@ -1,6 +1,6 @@
 
 from flask.sessions import SecureCookieSessionInterface
-from flask import Flask, render_template, request, redirect, url_for, abort, jsonify, session
+from flask import Flask, render_template, request, redirect, url_for, abort, jsonify, session, flash
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 from bson import ObjectId
@@ -13,7 +13,9 @@ from dotenv import load_dotenv
 import hmac
 import secrets
 from functools import wraps
-from werkzeug.security import check_password_hash
+from werkzeug.security import check_password_hash, generate_password_hash
+from pymongo.errors import DuplicateKeyError
+import re
 
 import io
 import qrcode
@@ -61,6 +63,12 @@ class SesionesSeparadas(SecureCookieSessionInterface):
 app.session_interface = SesionesSeparadas()
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
                   SESSION_COOKIE_SECURE=os.environ.get('RENDER') == 'true')
+
+@app.after_request
+def no_cache_cliente(respuesta):
+    if not es_business(request) and request.endpoint != "static":
+        respuesta.headers["Cache-Control"] = "no-store"
+    return respuesta
 
 @app.context_processor
 def contexto_portal():
@@ -144,6 +152,9 @@ def agregar_token_csrf():
 
 @app.before_request
 def verificar_csrf():
+    protegidas = {"acceso", "entrar_cliente", "inicio", "catalogo", "consultar_disponibilidad", "ficha_producto", "agregar_carrito", "actualizar_carrito", "vaciar_carrito", "ver_carrito", "modalidad_entrega", "checkout", "finalizar_pedido", "mis_pedidos", "perfil_cliente", "pedido_confirmado", "qr_pedido", "ayuda"}
+    if request.endpoint in protegidas and not cliente_actual():
+        return redirect(url_for("login_cliente"))
     rutas_cliente = {"inicio", "catalogo", "agregar_carrito", "actualizar_carrito", "vaciar_carrito", "ver_carrito", "checkout", "finalizar_pedido", "mis_pedidos"}
     if request.endpoint in rutas_cliente and session.get("rol") != "cliente":
         session["rol"] = "cliente"
@@ -267,6 +278,7 @@ base_datos = cliente[NOMBRE_BASE_DATOS]
 
 productos = base_datos["productos"]
 pedidos = base_datos["pedidos"]
+cuentas_clientes = base_datos["clientes"]
 config_envios = base_datos["configuracion"]
 
 def tarifas_envio():
@@ -287,8 +299,8 @@ def modalidad_entrega():
         if modalidad not in ("tienda", "domicilio"):
             abort(400)
         session["modalidad"] = modalidad
-        return redirect(url_for("catalogo"))
-    return render_template("modalidad.html", cfg=tarifas_envio())
+        return redirect(url_for("checkout"))
+    return redirect(url_for("ver_carrito"))
 
 @app.route("/admin/envios", methods=["GET", "POST"])
 @administrador_requerido
@@ -426,7 +438,7 @@ def convertir_json(producto):
 @app.route("/")
 def acceso():
     session["rol"] = "cliente"
-    return redirect(url_for("inicio") if session.get("modalidad") else url_for("modalidad_entrega"))
+    return redirect(url_for("inicio"))
 
 @app.route('/business')
 def business():
@@ -440,7 +452,7 @@ def portal_reparto():
 @app.route("/cliente", methods=["POST"])
 def entrar_cliente():
     session["rol"] = "cliente"
-    return redirect(url_for("modalidad_entrega"))
+    return redirect(url_for("inicio"))
 
 @app.route("/empleado")
 @app.route("/business/caja")
@@ -451,6 +463,8 @@ def panel_empleado():
 
 @app.route("/tienda")
 def inicio():
+    if not session.pop("mostrar_bienvenida", False):
+        return redirect(url_for("catalogo"))
     destacados = list(
         productos.find({"estado": "Disponible"}).limit(4)
     )
@@ -475,7 +489,7 @@ def consultar_disponibilidad():
 
 @app.route("/catalogo")
 def catalogo():
-    liberar_reservas_vencidas(cliente, productos, reservas)
+    sincronizar_carrito()
     lista = list(productos.find().sort("nombre", 1))
     return render_template(
         "catalogo.html",
@@ -496,9 +510,23 @@ def ficha_producto(id):
     )
     
 
+def sincronizar_carrito():
+    liberar_reservas_vencidas(cliente, productos, reservas)
+    rid = session.get("reserva_id")
+    actual = {}
+    if rid:
+        for r in reservas.find({"reserva_id": rid, "estado": "activa", "vence_en": {"$gt": datetime.now(timezone.utc)}}):
+            if type(r.get("cantidad")) is int and 1 <= r["cantidad"] <= 99:
+                actual[str(r["producto_id"])] = r["cantidad"]
+    if session.get("carrito", {}) != actual:
+        session["carrito"] = actual
+    return actual
+
+
 # Agregar un producto al carrito
 @app.route("/carrito/agregar/<id>", methods=["POST"])
 def agregar_carrito(id):
+    carrito = sincronizar_carrito()
     producto = buscar_producto(id)
 
     # Solo permitir productos disponibles y con precio
@@ -508,8 +536,7 @@ def agregar_carrito(id):
     if not isinstance(producto.get("precio_centavos"), int):
         abort(400, description="Este producto todavía no tiene precio.")
 
-    # Obtener el carrito de la sesión
-    carrito = session.get("carrito", {})
+    # Carrito sincronizado con MongoDB
 
 
     try:
@@ -548,7 +575,8 @@ def agregar_carrito(id):
             cantidad=cantidad
         )
     except ValueError as error:
-        abort(400, description=str(error))
+        flash(str(error), "warning")
+        return redirect(url_for("catalogo"))
 
     if not aceptada:
         return redirect(url_for("catalogo", sin_stock=1))
@@ -560,6 +588,7 @@ def agregar_carrito(id):
 
     # Guardar los cambios
     session["carrito"] = carrito
+    flash("Producto agregado al carrito.", "success")
 
     return redirect(url_for("catalogo"))
 
@@ -567,10 +596,11 @@ def agregar_carrito(id):
 
 @app.route("/carrito/actualizar/<id>", methods=["POST"])
 def actualizar_carrito(id):
-    carrito = session.get("carrito", {})
+    carrito = sincronizar_carrito()
 
     if id not in carrito:
-        abort(404, description="Producto no encontrado en el carrito.")
+        flash("La reserva venció o el producto ya no está en el carrito.", "warning")
+        return redirect(url_for("ver_carrito"))
 
     accion = request.form.get("accion")
 
@@ -604,22 +634,30 @@ def actualizar_carrito(id):
     })
 
     if reserva_actual is None:
-        session.pop("carrito", None)
-        abort(400, description="Tu reserva venció. Agrega nuevamente los productos.")
+        sincronizar_carrito()
+        flash("Tu reserva venció. Agrega nuevamente el producto.", "warning")
+        return redirect(url_for("ver_carrito"))
 
     if reserva_actual.get("cantidad") != cantidad:
-        abort(400, description="La cantidad reservada no coincide con el carrito.")
+        flash("La cantidad cambió. Revisa tu carrito actualizado.", "warning")
+        return redirect(url_for("ver_carrito"))
 
     if accion == "aumentar":
         if cantidad >= 99:
             abort(400, description="Máximo 99 unidades.")
 
-        aceptada = reservar_producto(
-            cliente, productos, reservas, id, reserva_id, cantidad=1
-        )
+        try:
+            aceptada = reservar_producto(
+                cliente, productos, reservas, id, reserva_id, cantidad=1
+            )
+        except ValueError:
+            sincronizar_carrito()
+            flash("La reserva venció. Revisa tu carrito.", "warning")
+            return redirect(url_for("ver_carrito"))
 
         if not aceptada:
-            abort(400, description="No hay más unidades disponibles.")
+            flash("Existencias insuficientes: no hay más unidades disponibles de este producto.", "warning")
+            return redirect(url_for("ver_carrito"))
 
         carrito[id] = cantidad + 1
 
@@ -686,7 +724,10 @@ def vaciar_carrito():
 # Mostrar el carrito de compras
 @app.route("/carrito")
 def ver_carrito():
-    carrito = session.get("carrito", {})
+    anterior = session.get("carrito", {})
+    carrito = sincronizar_carrito()
+    if anterior != carrito:
+        flash("El carrito se actualizó según tus reservas vigentes.", "warning")
 
 
     # Liberar las reservas vencidas antes de mostrar el carrito
@@ -767,7 +808,8 @@ def ver_carrito():
                 "cantidad": cantidad,
                 "precio_centavos": precio,
                 "subtotal_centavos": subtotal,
-                "imagen": producto.get("imagen")
+                "imagen": producto.get("imagen"),
+                "adicionales": max(0, min(99-cantidad, producto.get("existencias", 0)-producto.get("reservadas", 0)))
             })
 
         except (ValueError, TypeError):
@@ -790,7 +832,121 @@ def ver_carrito():
 
 
 
+
+def cliente_actual():
+    identificador = session.get("cliente_id")
+    if not identificador or not ObjectId.is_valid(identificador):
+        return None
+    return cuentas_clientes.find_one({"_id": ObjectId(identificador)}, {"password_hash": 0})
+
+def cliente_requerido(fn):
+    @wraps(fn)
+    def wrapper(*args, **kwargs):
+        if not cliente_actual():
+            return redirect(url_for("login_cliente", destino="checkout" if request.endpoint in ("checkout", "finalizar_pedido") else "mis_pedidos" if request.endpoint == "mis_pedidos" else "perfil_cliente"))
+        return fn(*args, **kwargs)
+    return wrapper
+
+def datos_cliente_validos(nombre, telefono):
+    return 1 <= len(nombre) <= 100 and bool(re.fullmatch(r"\+?[0-9 ()-]{10,20}", telefono)) and 10 <= len(re.sub(r"\D", "", telefono)) <= 15
+
+def destino_cliente():
+    destino = request.values.get("destino", "inicio")
+    return destino if destino in ("checkout", "mis_pedidos", "perfil_cliente", "inicio") else "inicio"
+
+@app.route("/cuenta/registro", methods=["GET", "POST"])
+def registro_cliente():
+    error = ""
+    if request.method == "POST":
+        nombre = request.form.get("nombre", "").strip()
+        correo = request.form.get("correo", "").strip().lower()
+        telefono = request.form.get("telefono", "").strip()
+        direccion = request.form.get("direccion", "").strip()
+        clave = request.form.get("password", "")
+        if not datos_cliente_validos(nombre, telefono) or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", correo) or len(correo)>254 or not 1 <= len(direccion)<=300 or not 8<=len(clave)<=128 or clave != request.form.get("confirmacion"):
+            error = "Revisa tus datos y confirma una contraseña de al menos 8 caracteres."
+        else:
+            cuentas_clientes.create_index("correo", unique=True)
+            try:
+                resultado = cuentas_clientes.insert_one({"nombre":nombre,"correo":correo,"telefono":telefono,"password_hash":generate_password_hash(clave),"direcciones":[{"id":uuid.uuid4().hex,"etiqueta":"Casa","direccion":direccion}],"fecha_registro":datetime.now(timezone.utc)})
+                session["cliente_id"] = str(resultado.inserted_id)
+                session["mostrar_bienvenida"] = True
+                session.pop("mis_pedidos", None)
+                session.pop("_csrf_token", None)
+                return redirect(url_for(destino_cliente()))
+            except DuplicateKeyError:
+                error = "Ese correo ya está registrado."
+    return render_template("cuenta_cliente.html", registro=True, error=error, destino=destino_cliente())
+
+@app.route("/cuenta/login", methods=["GET", "POST"])
+def login_cliente():
+    error = ""
+    if request.method == "POST":
+        correo = request.form.get("correo", "").strip().lower()
+        clave = request.form.get("password", "")
+        cuenta = cuentas_clientes.find_one({"correo":correo}) if len(correo)<=254 else None
+        if cuenta and len(clave)<=128 and check_password_hash(cuenta["password_hash"], clave):
+            session["cliente_id"] = str(cuenta["_id"])
+            session["mostrar_bienvenida"] = True
+            session.pop("mis_pedidos", None)
+            session.pop("_csrf_token", None)
+            return redirect(url_for(destino_cliente()))
+        error = "Correo o contraseña incorrectos."
+    return render_template("cuenta_cliente.html", registro=False, error=error, destino=destino_cliente())
+
+@app.post("/cuenta/logout")
+def logout_cliente():
+    reserva_id = session.get("reserva_id")
+    try:
+        if reserva_id:
+            for r in reservas.find({"reserva_id": reserva_id, "estado": "activa"}):
+                cancelar_reserva(cliente, productos, reservas, str(r["producto_id"]), reserva_id)
+    finally:
+        session.clear()
+    return redirect(url_for("login_cliente"))
+
+@app.route("/cuenta/perfil", methods=["GET", "POST"])
+@cliente_requerido
+def perfil_cliente():
+    cuenta = cliente_actual()
+    error = ""
+    if request.method == "POST":
+        accion = request.form.get("accion")
+        if accion == "perfil":
+            nombre = request.form.get("nombre", "").strip()
+            telefono = request.form.get("telefono", "").strip()
+            if not datos_cliente_validos(nombre, telefono):
+                error = "Revisa el nombre y teléfono."
+            else:
+                cuentas_clientes.update_one({"_id":cuenta["_id"]},{"$set":{"nombre":nombre,"telefono":telefono}})
+        elif accion in ("agregar", "editar", "eliminar", "principal"):
+            direcciones = cuenta.get("direcciones", [])
+            identificador = request.form.get("id", "")
+            etiqueta = request.form.get("etiqueta", "").strip()
+            direccion = request.form.get("direccion", "").strip()
+            if accion in ("agregar", "editar") and not (1<=len(etiqueta)<=40 and 1<=len(direccion)<=300):
+                error = "Revisa la dirección y su etiqueta."
+            elif accion == "agregar" and len(direcciones)<10:
+                direcciones.append({"id":uuid.uuid4().hex,"etiqueta":etiqueta,"direccion":direccion})
+            elif accion == "editar":
+                direcciones = [dict(d, etiqueta=etiqueta,direccion=direccion) if d["id"]==identificador else d for d in direcciones]
+            elif accion == "eliminar":
+                direcciones = [d for d in direcciones if d["id"]!=identificador]
+            elif accion == "principal":
+                direcciones.sort(key=lambda d:d["id"]!=identificador)
+            else:
+                error = "Máximo 10 direcciones."
+            if not error:
+                cuentas_clientes.update_one({"_id":cuenta["_id"]},{"$set":{"direcciones":direcciones}})
+        if not error:
+            return redirect(url_for("perfil_cliente", destino=destino_cliente()))
+    filtro = {"cliente_id": cuenta["_id"]}
+    estadisticas = {"total": pedidos.count_documents(filtro), "tienda": pedidos.count_documents({**filtro, "modalidad": "tienda"}), "domicilio": pedidos.count_documents({**filtro, "modalidad": "domicilio"})}
+    return render_template("perfil_cliente.html", cuenta=cliente_actual(), error=error, destino=destino_cliente(), estadisticas=estadisticas)
+
+
 @app.route("/checkout", methods=["GET"])
+@cliente_requerido
 def checkout():
     # Liberar las reservas que ya vencieron
     liberar_reservas_vencidas(cliente, productos, reservas)
@@ -824,8 +980,12 @@ def checkout():
 
         vencimientos[id_producto] = reserva["vence_en"]
 
+    subtotal = sum((productos.find_one({"_id": ObjectId(pid)}) or {}).get("precio_centavos", 0) * cantidad for pid, cantidad in carrito.items())
     return render_template(
         "checkout.html",
+        envio_info=resumen_envio(subtotal),
+        hoy=datetime.now(ZoneInfo("America/Cancun")).date().isoformat(),
+        cuenta=cliente_actual(),
         modalidad=session.get("modalidad", "tienda"),
         vencimientos={
             id_producto: fecha.isoformat()
@@ -837,6 +997,7 @@ def checkout():
 
 # Guardar el pedido del cliente
 @app.route("/checkout/finalizar", methods=["POST"])
+@cliente_requerido
 def finalizar_pedido():
     from datetime import datetime, timezone
     import re
@@ -849,7 +1010,10 @@ def finalizar_pedido():
     # Datos del formulario
     nombre = request.form.get("nombre", "").strip()
     telefono = request.form.get("telefono", "").strip()
-    modalidad = session.get("modalidad", "tienda")
+    modalidad = request.form.get("modalidad", "")
+    if modalidad not in ("tienda", "domicilio"):
+        abort(400, description="Selecciona cómo recibir tu pedido.")
+    session["modalidad"] = modalidad
     direccion = request.form.get("direccion", "").strip() if modalidad == "domicilio" else ""
     fecha_entrega = request.form.get("fecha_entrega", "").strip()
     observaciones = request.form.get("observaciones", "").strip()
@@ -922,6 +1086,7 @@ def finalizar_pedido():
 
     # Documento que se guardará en MongoDB
     nuevo_pedido = {
+        "cliente_id": cliente_actual()["_id"],
         "token_confirmacion": token_pedido,
         "qr_token": secrets.token_urlsafe(32),
         "folio": "GA-" + secrets.token_hex(10).upper(),
@@ -938,6 +1103,7 @@ def finalizar_pedido():
         "envio_centavos": (envio_info := resumen_envio(total_centavos))["envio"],
         "total_centavos": envio_info["total"],
         "estado": "Pendiente",
+        "seguimiento_estado": "recibido",
 
         "mensaje_admin": "",
         "fecha_actualizacion": None,
@@ -981,7 +1147,8 @@ def finalizar_pedido():
 
     # Vaciar el carrito después de guardar el pedido
     session.pop("carrito", None)
-
+    session.pop("modalidad", None)
+    session.pop("reserva_id", None)
 
     return redirect(
         url_for(
@@ -1009,7 +1176,7 @@ def pedido_confirmado(id, token):
         "token_confirmacion": token
     })
 
-    if not pedido:
+    if not pedido or pedido.get("cliente_id") != cliente_actual()["_id"]:
         abort(404, description="Pedido no encontrado.")
 
     pedido = actualizar_vencimiento(pedido)
@@ -1064,7 +1231,7 @@ def qr_pedido(id, token):
         pedido = pedidos.find_one({"_id": ObjectId(id), "token_confirmacion": token})
     except (InvalidId, TypeError):
         abort(404)
-    if not pedido or actualizar_vencimiento(pedido).get("pase_estado") != "ACTIVO":
+    if not pedido or pedido.get("cliente_id") != cliente_actual()["_id"] or actualizar_vencimiento(pedido).get("pase_estado") != "ACTIVO":
         abort(404)
     imagen = qrcode.make("GA:" + pedido["qr_token"])
     buffer = io.BytesIO()
@@ -1122,27 +1289,9 @@ def proteger_pases(respuesta):
 
 # Consultar los pedidos del cliente
 @app.route("/mis-pedidos")
+@cliente_requerido
 def mis_pedidos():
-    referencias = session.get("mis_pedidos", [])
-    lista_pedidos = []
-
-    for referencia in referencias:
-        try:
-            identificador = ObjectId(referencia["id"])
-            token = referencia["token"]
-        except (KeyError, TypeError, ValueError):
-            continue
-
-        pedido = pedidos.find_one({
-            "_id": identificador,
-            "token_confirmacion": token
-        })
-
-        if pedido:
-            lista_pedidos.append(pedido)
-
-    # Mostrar primero los pedidos más recientes
-    lista_pedidos.reverse()
+    lista_pedidos = list(pedidos.find({"cliente_id": cliente_actual()["_id"]}).sort("fecha_registro", -1))
 
     return render_template(
         "mis_pedidos.html",
@@ -1150,6 +1299,16 @@ def mis_pedidos():
     )
 
 
+
+
+# Fragmento privado para actualizar el seguimiento sin recargar la página.
+@app.route("/mis-pedidos/seguimiento")
+@cliente_requerido
+def seguimiento_cliente():
+    lista = list(pedidos.find({"cliente_id": cliente_actual()["_id"]}).sort("fecha_registro", -1))
+    respuesta = app.make_response(render_template("pedidos_tarjetas.html", lista_pedidos=lista))
+    respuesta.headers["Cache-Control"] = "no-store"
+    return respuesta
 
 
 # Panel de administración

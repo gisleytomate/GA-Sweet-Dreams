@@ -25,6 +25,7 @@
     <!-- Estilos personalizados -->
     <link rel="stylesheet"
           href="{{ url_for('static', filename='estilos.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='sweet-experience.css') }}">
 </head>
 
 <body class="sweet-body{% if portal_business %} business-body{% endif %}">
@@ -42,7 +43,7 @@
         <div class="container">
 
             <a class="navbar-brand sweet-brand"
-               href="{{ url_for('business' if portal_business else 'acceso') }}">
+               href="{{ url_for('business' if portal_business else ('catalogo' if session.get('cliente_id') else 'login_cliente')) }}">
                 G&A <span>{{ 'Business' if portal_business else 'Sweet Dreams' }}</span>
             </a>
 
@@ -63,11 +64,13 @@
                 <ul class="navbar-nav ms-auto align-items-lg-center gap-lg-2">
 
                     {% if not portal_business %}
-                    <li class="nav-item"><a class="nav-link" href="{{ url_for('inicio') }}">Inicio</a></li>
+                    {% if session.get('cliente_id') %}
+
                     <li class="nav-item"><a class="nav-link" href="{{ url_for('catalogo') }}">Catálogo</a></li>
-                    <li class="nav-item"><a class="nav-link" href="{{ url_for('ver_carrito') }}">Mi carrito</a></li>
                     <li class="nav-item"><a class="nav-link" href="{{ url_for('mis_pedidos') }}">Mis pedidos</a></li>
-                    <li class="nav-item"><a class="nav-link" href="{{ url_for('modalidad_entrega') }}">Tipo de entrega</a></li>
+                    <li class="nav-item"><a class="nav-link" href="{{ url_for('ver_carrito') }}">Mi carrito <span class="badge rounded-pill" style="background:#98536c">{{ session.get('carrito', {}).values()|sum }}</span></a></li>
+                    <li class="nav-item dropdown"><button class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">Mi cuenta</button><ul class="dropdown-menu dropdown-menu-end"><li><a class="dropdown-item" href="{{ url_for('perfil_cliente') }}">Perfil y direcciones</a></li><li><hr class="dropdown-divider"></li><li><form method="post" action="{{ url_for('logout_cliente') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><button class="dropdown-item text-danger">Cerrar sesión</button></form></li></ul></li>
+                    {% else %}<li><a class="nav-link" href="{{ url_for('login_cliente') }}">Iniciar sesión</a></li>{% endif %}
                     {% elif session.get('es_admin') %}
                     <li class="nav-item"><a class="nav-link" href="{{ url_for('administracion') }}">Productos</a></li>
                     <li class="nav-item"><a class="nav-link" href="{{ url_for('administrar_pedidos') }}">Pedidos</a></li>
@@ -87,6 +90,9 @@
     <main class="sweet-main">
         <div class="container py-5">
 
+            {% with mensajes = get_flashed_messages(with_categories=true) %}
+            {% for categoria, mensaje in mensajes %}<div class="container mt-3"><div class="alert alert-{{ categoria }}" role="alert">{{ mensaje }}</div></div>{% endfor %}
+            {% endwith %}
             {% block contenido %}
             {% endblock %}
 
@@ -94,7 +100,7 @@
     </main>
 
     <!-- Pie de página -->
-    {% if not portal_business %}
+    {% if not portal_business and session.get("cliente_id") %}
     <footer class="sweet-footer">
         <div class="container py-5">
 
@@ -120,9 +126,7 @@
                         Explorar
                     </h4>
 
-                    <a href="{{ url_for('inicio') }}">
-                        Inicio
-                    </a>
+
 
                     <a href="{{ url_for('catalogo') }}">
                         Catálogo de postres
@@ -160,5 +164,6 @@
     <!-- Bootstrap -->
     <script src="{{ url_for('static', filename='bootstrap/js/bootstrap.bundle.min.js') }}"></script>
 
+    <script src="{{ url_for('static', filename='sweet-experience.js') }}" defer></script>
 </body>
 </html>

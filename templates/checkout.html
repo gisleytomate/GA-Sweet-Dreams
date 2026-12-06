@@ -1,143 +1,35 @@
-
-{% extends "base.html" %}
-
-{% block contenido %}
-
-<div class="container py-5">
-
-    <div class="text-center mb-5">
-        <h1 class="sweet-heading">
-            💗 Finalizar mi pedido
-        </h1>
-        <p class="text-muted">
-            Completa tus datos para preparar tus dulces favoritos.
-        </p>
-    </div>
-
-    <div class="row justify-content-center">
-        <div class="col-lg-8">
-
-            <!-- Contador de reserva durante el checkout -->
-             <div class="card mb-4"
-             style="border: 2px solid #e8b8c8;
-             border-radius: 18px;
-             background: #fff5f8;">
-
-             <div class="card-body text-center p-4">
-
-                <h4 style="color: #b8860b;">
-                    ⏳ Tiempo restante para confirmar
-                </h4>
-
-                <h2 id="contador-checkout"
-                style="color: #c45c85;
-                font-size: 2.5rem;
-                font-weight: bold;">
-                --:--
-            </h2>
-
-            <p id="mensaje-checkout" class="text-muted mb-0">
-                Confirma tu pedido antes de que venza la reserva.
-            </p>
-        </div>
-    </div>
-
-    <script id="datos-vencimientos" type="application/json">
-        {{ vencimientos | tojson }}
-    </script>
-
-
-            <div class="card sweet-card">
-                <div class="card-body p-4">
-
-                    <h4 class="sweet-heading mb-4">
-                        🧁 Datos del cliente
-                    </h4>
-
-                    <form method="post"
-                          action="{{ url_for('finalizar_pedido') }}">
-
-                        <input type="hidden"
-                               name="_csrf_token"
-                               value="{{ csrf_token() }}">
-
-                        <div class="mb-3">
-                            <label class="form-label">
-                                Nombre completo
-                            </label>
-                            <input type="text"
-                                   name="nombre"
-                                   class="form-control"
-                                   maxlength="100"
-                                   required>
-                        </div>
-
-                        <div class="mb-3">
-                            <label class="form-label">
-                                Teléfono
-                            </label>
-                            <input type="tel"
-                                   name="telefono"
-                                   class="form-control"
-                                   maxlength="20"
-                                   required>
-                        </div>
-
-                        <p>Modalidad: {{ modalidad }} · <a href="{{ url_for('modalidad_entrega') }}">Cambiar</a></p>
-                        {% if modalidad == "domicilio" %}
-                        <div class="mb-3">
-                            <label class="form-label">
-                                Dirección de entrega
-                            </label>
-                            <textarea name="direccion"
-                                      class="form-control"
-                                      rows="3"
-                                      maxlength="300"
-                                      required></textarea>
-                        </div>
-                        {% endif %}
-
-                        <div class="mb-3">
-                            <label class="form-label">
-                                Fecha de entrega solicitada
-                            </label>
-                            <input type="date"
-                                   name="fecha_entrega"
-                                   class="form-control"
-                                   required>
-                        </div>
-
-                        <div class="mb-4">
-                            <label class="form-label">
-                                Indicaciones especiales
-                            </label>
-                            <textarea name="observaciones"
-                                      class="form-control"
-                                      rows="3"
-                                      maxlength="500"
-                                      placeholder="Ejemplo: escribir Feliz cumpleaños en el pastel"></textarea>
-                        </div>
-
-                        <div class="text-center">
-                            <button type="submit"
-                                    class="btn btn-dorado px-5">
-                                💗 Confirmar pedido
-                            </button>
-                        </div>
-
-                    </form>
-
-                </div>
-            </div>
-
-        </div>
-    </div>
-
-</div>
-
-
+{% extends "base.html" %}{% block contenido %}
+<style>
+.sweet-checkout{max-width:1100px;margin:auto;color:#593747}.sc-steps{display:flex;justify-content:center;gap:clamp(12px,4vw,50px);flex-wrap:wrap;margin:24px 0}.sc-steps span{display:flex;align-items:center;gap:8px;font-size:.9rem}.sc-steps b{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#f4dce6;color:#98536c}.sc-steps .current b{background:#98536c;color:white}.sc-layout{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:24px;align-items:start}.sc-card{background:#fff;border:1px solid #edd6e0;border-radius:24px;padding:clamp(18px,3vw,30px);box-shadow:0 10px 32px #98536c0d;margin-bottom:18px}.sc-card h2{font-size:1.3rem;color:#98536c;margin-bottom:18px}.sc-options{display:grid;grid-template-columns:1fr 1fr;gap:12px}.sc-option{position:relative;display:block;padding:18px;border:2px solid #f0dce5;border-radius:18px;cursor:pointer;transition:transform .2s,border-color .2s,background .2s}.sc-option:hover{transform:translateY(-3px)}.sc-option:has(input:checked){background:#fff0f6;border-color:#b87595}.sc-option input{accent-color:#98536c}.sc-option strong,.sc-option small{display:block;margin-top:6px}.sc-option svg{width:30px;height:30px;display:block;color:#98536c;margin-bottom:10px}.sc-note{background:#fff2f7;border-radius:14px;padding:14px;margin-top:16px}.sc-track{height:7px;background:#f4dce6;border-radius:10px;overflow:hidden;margin:12px 0}.sc-track div{height:100%;background:#b87595;transition:width .4s}.sc-summary{position:sticky;top:24px}.sc-total{font-size:1.7rem;color:#98536c}.sc-card label{font-weight:500}.sc-card .form-control,.sc-card .form-select{border-radius:14px}.sc-confirm{white-space:normal!important;transition:transform .2s}.sc-confirm:active{transform:scale(.97)}@media(max-width:767px){.sc-layout{grid-template-columns:1fr}.sc-summary{position:static}.sc-options{gap:8px}.sc-option{padding:12px}}@media(prefers-reduced-motion:reduce){.sweet-checkout *{transition:none!important;animation:none!important}}
+</style>
+<section class="container py-5 sweet-checkout"><header class="text-center"><span class="sweet-eyebrow">SWEET MOMENTS</span><h1 class="sweet-heading">Un último toque dulce</h1><p>Estás a un paso de disfrutar tus postres favoritos.</p></header>
+<div class="sc-steps"><span><b>✓</b> Carrito</span><span class="current"><b>2</b> Entrega</span><span><b>3</b> Confirmación</span></div>
+<form method="post" action="{{ url_for('finalizar_pedido') }}"><input type="hidden" name="_csrf_token" value="{{ csrf_token() }}"><div class="sc-layout"><div>
+<div class="sc-card"><div class="d-flex justify-content-between align-items-center gap-2"><strong>Tus postres están reservados</strong><strong id="contador-checkout" class="sc-total">--:--</strong></div><div class="sc-track"><div id="checkout-bar"></div></div><small id="mensaje-checkout">Confirma tu pedido antes de que venza la reserva.</small></div><script id="datos-vencimientos" type="application/json">{{ vencimientos|tojson }}</script>
+<div class="sc-card"><h2>01 · ¿Cómo recibes tus postres?</h2><div class="sc-options">{% for id,titulo,desc in [('tienda','Pick Up','Recoge en pastelería · Gratis'),('domicilio','Delivery','Hasta tu puerta')] %}<label class="sc-option"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">{% if id=='tienda' %}<path d="M3 10l2-6h14l2 6M4 10v10h16V10M9 20v-6h6v6M3 10h18"/>{% else %}<path d="M2 5h13v12H2zM15 9h4l3 4v4h-7"/><circle cx="6" cy="18" r="2"/><circle cx="18" cy="18" r="2"/>{% endif %}</svg><input type="radio" name="modalidad" value="{{ id }}" required {{ 'checked' if modalidad==id else '' }}><strong>{{ titulo }}</strong><small>{{ desc }}</small></label>{% endfor %}</div></div>
+<div class="sc-card"><h2>02 · Tus datos de contacto</h2><label for="sc-nombre">Nombre completo</label><input id="sc-nombre" name="nombre" class="form-control mb-3" value="{{ cuenta.nombre }}" maxlength="100" required><label for="sc-tel">Teléfono</label><input id="sc-tel" type="tel" name="telefono" class="form-control" value="{{ cuenta.telefono }}" maxlength="20" required>
+<div id="bloque-direccion" class="sc-note" hidden><label for="direccion-guardada">Direcciones guardadas</label><select id="direccion-guardada" class="form-select mb-3"><option value="">Escribir otra dirección</option>{% for d in cuenta.direcciones %}<option value="{{ d.direccion }}" {{ 'selected' if loop.first else '' }}>{{ d.etiqueta }} — {{ d.direccion }}</option>{% endfor %}</select><label for="direccion-entrega">Dirección de entrega</label><textarea id="direccion-entrega" name="direccion" class="form-control" rows="3" maxlength="300">{{ cuenta.direcciones[0].direccion if cuenta.direcciones else '' }}</textarea><a class="d-inline-block mt-2" href="{{ url_for('perfil_cliente', destino='checkout') }}">Administrar direcciones guardadas</a></div></div>
+<div class="sc-card"><h2>03 · Los últimos detalles</h2><label for="sc-fecha">Fecha solicitada</label><input id="sc-fecha" type="date" name="fecha_entrega" min="{{ hoy }}" value="{{ hoy }}" class="form-control mb-3" required><label for="sc-obs">Indicaciones especiales (opcional)</label><textarea id="sc-obs" name="observaciones" class="form-control" rows="3" maxlength="500" placeholder="Ejemplo: escribir Feliz cumpleaños en el pastel"></textarea></div></div>
+<aside class="sc-card sc-summary" id="resumen-compra" data-subtotal="{{ envio_info.subtotal }}" data-tarifa="{{ envio_info.cfg.tarifa }}" data-minimo="{{ envio_info.cfg.minimo }}" data-gratis="{{ 1 if envio_info.cfg.gratis else 0 }}"><span class="sweet-eyebrow">TU DULCE SELECCIÓN</span><h2>Resumen de compra</h2><div class="d-flex justify-content-between mb-3"><span>Productos</span><strong>${{ '%.2f'|format(envio_info.subtotal/100) }}</strong></div><div class="d-flex justify-content-between"><span>Envío</span><strong id="importe-envio"></strong></div><p id="aviso-envio" class="small text-muted"></p><hr><div class="d-flex justify-content-between align-items-center"><strong>Total MXN</strong><strong id="importe-total" class="sc-total"></strong></div><div class="sc-note mb-3">Paga al recibir tu pedido. Tu pase digital se genera al confirmar.</div><button type="submit" class="btn btn-dorado sc-confirm w-100">Confirmar mi dulce pedido ♥</button><a class="btn btn-outline-secondary w-100 mt-2" href="{{ url_for('ver_carrito') }}">Volver al carrito</a></aside></div></form></section>
 <script>
 document.addEventListener("DOMContentLoaded", function () {
+    const resumen = document.getElementById('resumen-compra');
+    const bloque = document.getElementById('bloque-direccion');
+    const direccion = document.getElementById('direccion-entrega');
+    const selector = document.getElementById('direccion-guardada');
+    const moneda = n => '$' + (n/100).toFixed(2);
+    function actualizarEntrega(){
+        const domicilio = document.querySelector('[name=modalidad]:checked')?.value === 'domicilio';
+        bloque.hidden = !domicilio; direccion.disabled = !domicilio; direccion.required = domicilio; selector.disabled = !domicilio;
+        const {subtotal,tarifa,minimo,gratis} = resumen.dataset;
+        const envio = domicilio && !(gratis==='1' && +subtotal>=+minimo) ? +tarifa : 0;
+        document.getElementById('importe-envio').textContent = envio ? moneda(envio) : 'Gratis';
+        document.getElementById('importe-total').textContent = moneda(+subtotal+envio);
+        document.getElementById('aviso-envio').textContent = domicilio && gratis==='1' && +subtotal<+minimo ? 'Te faltan '+moneda(+minimo-+subtotal)+' para envío gratis.' : '';
+    }
+    selector.addEventListener('change',()=>{direccion.value=selector.value;});
+    document.querySelectorAll('[name=modalidad]').forEach(r=>r.addEventListener('change',actualizarEntrega));
+    actualizarEntrega();
     const contador = document.getElementById("contador-checkout");
     const mensaje = document.getElementById("mensaje-checkout");
     const datos = document.getElementById("datos-vencimientos");
@@ -167,6 +59,7 @@ document.addEventListener("DOMContentLoaded", function () {
         const minutos = Math.floor(restante / 60);
         const segundos = restante % 60;
 
+        document.getElementById("checkout-bar").style.width = Math.min(100, restante / 300 * 100) + "%";
         contador.textContent =
             String(minutos).padStart(2, "0") + ":" +
             String(segundos).padStart(2, "0");
