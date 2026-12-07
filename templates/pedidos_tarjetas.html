@@ -4,7 +4,7 @@
 {% for pedido in lista_pedidos if pedido.get('modalidad','tienda') == modalidad %}
 {% set ns.count = ns.count + 1 %}
 {% set delivery = modalidad == 'domicilio' %}
-{% set pasos = [('recibido','Recibido'),('aceptado','Aceptado'),('preparando','En preparación'),('listo','Listo para reparto'),('asignado','Repartidor asignado'),('recolectado','Recolectado'),('en_camino','En camino'),('entregado','Entregado')] if delivery else [('recibido','Recibido'),('aceptado','Aceptado'),('preparando','En preparación'),('listo','Listo para recoger'),('entregado','Entregado')] %}
+{% set pasos = [('recibido','Recibido'),('aceptado','Aceptado'),('preparando','En preparación'),('listo','Listo para reparto'),('asignado','Repartidor asignado'),('recolectado','Recolectado'),('en_camino','En camino'),('domicilio','En tu domicilio'),('entregado','Entregado')] if delivery else [('recibido','Recibido'),('aceptado','Aceptado'),('preparando','En preparación'),('listo','Listo para recoger'),('entregado','Entregado')] %}
 {% set estado = pedido.get('estado','Pendiente') %}
 {% set cancelado = estado in ['Rechazado','Cancelado'] %}
 {% set actual = 'entregado' if estado == 'Entregado' else (pedido.get('seguimiento_estado') if pedido.get('seguimiento_estado') not in [none,'recibido'] else ('aceptado' if estado == 'Aceptado' else 'recibido')) %}

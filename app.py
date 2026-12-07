@@ -527,7 +527,7 @@ def business():
 @app.route('/business/reparto')
 @puesto_requerido("repartidor")
 def portal_reparto():
-    return render_template("repartidor.html", empleado=empleado_actual())
+    return panel_operativo()
 
 @app.route("/cliente", methods=["POST"])
 def entrar_cliente():
@@ -540,7 +540,7 @@ def entrar_cliente():
 def panel_empleado():
     if session.get("rol") != "empleado":
         return redirect(url_for("login", rol="empleado"))
-    return render_template("empleado.html", pedido=None)
+    return panel_operativo()
 
 @app.route("/tienda")
 def inicio():
@@ -1322,47 +1322,83 @@ def qr_pedido(id, token):
     respuesta.headers["Cache-Control"] = "no-store"
     return respuesta
 
-@app.route("/empleado/consultar", methods=["POST"])
-@puesto_requerido("cajero")
-def consultar_pase():
-    if session.get("rol") != "empleado":
-        abort(403)
-    codigo = request.form.get("codigo", "").strip().removeprefix("GA:")
-    pedido = pedidos.find_one({"qr_token": codigo}) if 40 <= len(codigo) <= 50 else None
-    if not pedido or pedido.get("modalidad", "tienda") != "tienda":
-        return render_template("empleado.html", pedido=None, aviso="Código inválido o pedido no disponible en caja.")
-    return render_template("empleado.html", pedido=actualizar_vencimiento(pedido))
+def panel_operativo():
+    e = empleado_actual()
+    if not e: abort(403)
+    eid = str(e['_id'])
+    modo = 'tienda' if e['puesto']=='cajero' else 'domicilio'
+    activo = e.get('jornada_estado')=='trabajando'
+    filtro = {'modalidad':modo,'estado':'Aceptado'}
+    propios = list(pedidos.find(dict(filtro, asignado_id=eid))) if activo else []
+    disponibles = list(pedidos.find(dict(filtro, asignado_id=None, seguimiento_estado={'$in':['aceptado','preparando','listo'] if modo=='tienda' else ['listo']}))) if activo else []
+    return render_template('operativo.html', empleado=e, activo=activo, propios=propios, disponibles=disponibles, modo=modo)
 
-@app.route("/empleado/entregar", methods=["POST"])
-@puesto_requerido("cajero")
+@app.post('/empleado/operacion/<id>')
+def operacion_empleado(id):
+    e = empleado_actual()
+    if session.get('rol')!='empleado' or not e or e.get('jornada_estado')!='trabajando': abort(403)
+    if not ObjectId.is_valid(id): abort(404)
+    eid = str(e['_id']); modo = 'tienda' if e['puesto']=='cajero' else 'domicilio'
+    accion = request.form.get('accion'); ahora = datetime.now(timezone.utc)
+    def operar(tx):
+        # Escribir en la cuenta serializa la operación con los cambios de jornada.
+        if not empleados.update_one({'_id':e['_id'],'activo':True,'version':e['version'],'jornada_estado':'trabajando'},{'$inc':{'operaciones_version':1}},session=tx).matched_count: raise ValueError('Jornada no activa.')
+        f={'_id':ObjectId(id),'modalidad':modo,'estado':'Aceptado'}
+        pedido=pedidos.find_one(f,session=tx)
+        if not pedido: raise ValueError('Pedido no disponible.')
+        paso=pedido.get('seguimiento_estado'); cambios={'fecha_actualizacion':ahora}
+        if accion=='tomar':
+            if pedido.get('asignado_id') or paso not in (['aceptado','preparando','listo'] if modo=='tienda' else ['listo']): raise ValueError('Pedido no disponible para asignación.')
+            cambios.update(asignado_id=eid,asignado_nombre=e['nombre'])
+            if modo=='domicilio': cambios.update(seguimiento_estado='asignado',repartidor_nombre=e['nombre'])
+        else:
+            if pedido.get('asignado_id')!=eid: raise ValueError('Pedido asignado a otra persona.')
+            trans={'preparar':('aceptado','preparando'),'listo':('preparando','listo')} if modo=='tienda' else {'recolectar':('asignado','recolectado'),'salir':('recolectado','en_camino'),'llegar':('en_camino','domicilio')}
+            if accion not in trans or paso!=trans[accion][0]: raise ValueError('Transición no permitida.')
+            cambios['seguimiento_estado']=trans[accion][1]
+        pedidos.update_one(f,{'$set':cambios,'$push':{'historial_operaciones':{'accion':accion,'responsable':e['nombre'],'empleado_id':eid,'fecha':ahora}}},session=tx)
+    try:
+        with cliente.start_session() as tx: tx.with_transaction(operar)
+        flash('Operación registrada.','success')
+    except (ValueError,PyMongoError) as exc: flash(str(exc) if isinstance(exc,ValueError) else 'No se confirmó la operación. Verifica el estado.','warning')
+    return redirect(url_for('panel_empleado' if modo=='tienda' else 'portal_reparto'))
+
+@app.post('/empleado/consultar')
+def consultar_pase():
+    e=empleado_actual()
+    if not e or e.get('jornada_estado')!='trabajando': abort(403)
+    codigo=request.form.get('codigo','').strip().removeprefix('GA:')
+    modo='tienda' if e['puesto']=='cajero' else 'domicilio'
+    pedido=pedidos.find_one({'qr_token':codigo,'modalidad':modo,'asignado_id':str(e['_id'])})
+    if not pedido: flash('QR inválido o pedido no asignado a ti.','warning'); return redirect(url_for('panel_empleado' if modo=='tienda' else 'portal_reparto'))
+    pedido=actualizar_vencimiento(pedido)
+    return render_template('empleado.html',pedido=pedido,modo=modo)
+
+@app.post('/empleado/entregar')
 def entregar_pase():
-    if session.get("rol") != "empleado":
-        abort(403)
-    codigo = request.form.get("codigo", "")
-    pedido = pedidos.find_one({"qr_token": codigo})
-    if not pedido:
-        abort(404)
-    if pedido.get("modalidad", "tienda") != "tienda": abort(403)
-    pedido = actualizar_vencimiento(pedido)
-    if pedido.get("pase_estado") != "ACTIVO" or pedido["estado"] != "Aceptado" or pedido.get("seguimiento_estado") != "listo":
-        return render_template("empleado.html", pedido=pedido, aviso="El pedido no está habilitado para entrega.")
-    metodo = request.form.get("metodo")
-    total = pedido["total_centavos"]
-    if metodo == "efectivo":
-        try:
-            monto = Decimal(request.form.get("monto", "")) * 100
-            if not monto.is_finite() or monto != monto.to_integral_value() or not total <= monto <= 100000000:
-                raise ValueError()
-            recibido = int(monto)
-        except (InvalidOperation, ValueError):
-            return render_template("empleado.html", pedido=pedido, aviso="Importe de efectivo inválido o insuficiente.")
-    elif metodo == "tarjeta":
-        recibido = total
-    else:
-        abort(400)
-    ahora = datetime.now(timezone.utc)
-    resultado = pedidos.update_one({"_id": pedido["_id"], "pase_estado": "ACTIVO", "estado": "Aceptado", "seguimiento_estado": "listo", "pase_vence": {"$gt": ahora}}, {"$set": {"pase_estado": "UTILIZADO", "estado": "Entregado", "seguimiento_estado": "entregado", "fecha_actualizacion": ahora, "fecha_validacion": ahora, "pago": {"metodo": metodo, "total_centavos": total, "recibido_centavos": recibido, "cambio_centavos": recibido-total, "empleado": session.get("usuario"), "empleado_id": session.get("empleado_id"), "fecha": ahora}}})
-    return render_template("empleado.html", pedido=actualizar_vencimiento(pedidos.find_one({"_id": pedido["_id"]})), aviso="Pago y entrega registrados." if resultado.modified_count else "No se registró: el estado del pedido cambió.")
+    e=empleado_actual()
+    if not e or e.get('jornada_estado')!='trabajando': abort(403)
+    modo='tienda' if e['puesto']=='cajero' else 'domicilio'; eid=str(e['_id']); ahora=datetime.now(timezone.utc)
+    f={'qr_token':request.form.get('codigo',''),'modalidad':modo,'asignado_id':eid,'estado':'Aceptado','pase_estado':'ACTIVO','pase_vence':{'$gt':ahora},'seguimiento_estado':'listo' if modo=='tienda' else 'domicilio'}
+    def cobrar(tx):
+        if not empleados.update_one({'_id':e['_id'],'activo':True,'version':e['version'],'jornada_estado':'trabajando'},{'$inc':{'operaciones_version':1}},session=tx).matched_count: raise ValueError('Jornada no activa.')
+        p=pedidos.find_one(f,session=tx)
+        if not p: raise ValueError('Pedido no habilitado o QR ya utilizado.')
+        total=p['total_centavos']; metodo=request.form.get('metodo')
+        if metodo=='tarjeta': recibido=total
+        elif metodo=='efectivo':
+            try:
+                m=Decimal(request.form.get('monto',''))*100
+                if not m.is_finite() or m!=m.to_integral_value() or not total<=m<=100000000: raise ValueError()
+                recibido=int(m)
+            except (InvalidOperation,ValueError): raise ValueError('Efectivo inválido o insuficiente.')
+        else: raise ValueError('Método inválido.')
+        pedidos.update_one(f,{'$set':{'estado':'Entregado','seguimiento_estado':'entregado','pase_estado':'UTILIZADO','fecha_validacion':ahora,'fecha_actualizacion':ahora,'pago':{'metodo':metodo,'total_centavos':total,'recibido_centavos':recibido,'cambio_centavos':recibido-total,'empleado':e['nombre'],'empleado_id':eid,'fecha':ahora}},'$push':{'historial_operaciones':{'accion':'entregar','responsable':e['nombre'],'empleado_id':eid,'fecha':ahora}}},session=tx)
+    try:
+        with cliente.start_session() as tx: tx.with_transaction(cobrar)
+        flash('Pago y entrega registrados.','success')
+    except (ValueError,PyMongoError) as exc: flash(str(exc) if isinstance(exc,ValueError) else 'No se confirmó el pago. Verifica antes de reintentar.','warning')
+    return redirect(url_for('panel_empleado' if modo=='tienda' else 'portal_reparto'))
 
 @app.after_request
 def proteger_pases(respuesta):
@@ -1432,12 +1468,31 @@ def jornada_empleado():
         anterior, nuevo = transiciones[accion]
         actual = e.get("jornada_estado","fuera")
         if (anterior is not None and actual != anterior) or (accion == "finalizar" and actual not in ("trabajando","descanso")): abort(409)
-        filtro = {"_id":e["_id"],"activo":True,"version":e.get("version",0),"jornada_estado":e.get("jornada_estado",None)}
+        filtro = {"_id":e["_id"],"activo":True,"version":e.get("version",0),"jornada_estado":e.get("jornada_estado",None),"operaciones_version":e.get("operaciones_version",None)}
+        if nuevo != "trabajando" and pedidos.count_documents({"asignado_id":str(e["_id"]),"estado":"Aceptado"}):
+            flash("Finaliza tus pedidos activos antes de salir de turno.","warning")
+            return redirect(url_for("jornada_empleado"))
         ahora = datetime.now(timezone.utc)
         resultado = empleados.update_one(filtro,{"$set":{"jornada_estado":nuevo,"jornada_actualizada":ahora},"$push":{"jornada_historial":{"accion":accion,"fecha":ahora}}})
         if not resultado.modified_count: abort(409)
         return redirect(url_for("jornada_empleado"))
-    return render_template("jornada.html", empleado=e)
+    hoy = datetime.now(ZoneInfo("America/Cancun")).date()
+    activo = e.get("jornada_estado") == "trabajando"
+    limite = hoy if activo else hoy - timedelta(days=1)
+    try:
+        fecha = datetime.strptime(request.args.get("fecha", limite.isoformat()), "%Y-%m-%d").date()
+    except ValueError:
+        fecha = limite
+    fecha = min(fecha, limite)
+    inicio = datetime.combine(fecha, datetime.min.time(), tzinfo=ZoneInfo("America/Cancun"))
+    fin = inicio + timedelta(days=1)
+    rango = {"$gte": inicio, "$lt": fin}
+    eid = str(e["_id"])
+    modo = "tienda" if e["puesto"] == "cajero" else "domicilio"
+    realizados = list(pedidos.find({"modalidad": modo, "estado": "Entregado", "pago.empleado_id": eid, "pago.fecha": rango}, {"folio":1,"pago":1}).sort("pago.fecha",-1))
+    cancelados = list(pedidos.find({"modalidad":modo,"estado":{"$in":["Cancelado","Rechazado"]},"historial_operaciones":{"$elemMatch":{"empleado_id":eid,"accion":{"$in":["cancelar","rechazar"]},"fecha":rango}}}, {"folio":1,"estado":1,"mensaje_admin":1}))
+    total = sum(p.get("pago",{}).get("total_centavos",0) for p in realizados)
+    return render_template("jornada.html", empleado=e, fecha=fecha.isoformat(), limite=limite.isoformat(), realizados=realizados, cancelados=cancelados, total=total, activo=activo)
 
 # Panel de administración
 @app.route("/admin")
