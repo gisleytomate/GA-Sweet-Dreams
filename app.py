@@ -1331,7 +1331,17 @@ def panel_operativo():
     filtro = {'modalidad':modo,'estado':'Aceptado'}
     propios = list(pedidos.find(dict(filtro, asignado_id=eid))) if activo else []
     disponibles = list(pedidos.find(dict(filtro, asignado_id=None, seguimiento_estado={'$in':['aceptado','preparando','listo'] if modo=='tienda' else ['listo']}))) if activo else []
-    return render_template('operativo.html', empleado=e, activo=activo, propios=propios, disponibles=disponibles, modo=modo)
+    return render_template('operativo.html', empleado=e, activo=activo, propios=propios, disponibles=disponibles, modo=modo, catalogo=list(productos.find({'estado':'Disponible'}).sort('nombre',1)) if activo and modo=='tienda' else [])
+
+@app.get('/empleado/pedido/<id>')
+def detalle_operativo(id):
+    e=empleado_actual()
+    if session.get('rol')!='empleado' or not e or e.get('jornada_estado')!='trabajando': abort(403)
+    if not ObjectId.is_valid(id): abort(404)
+    modo='tienda' if e['puesto']=='cajero' else 'domicilio'
+    p=pedidos.find_one({'_id':ObjectId(id),'modalidad':modo,'estado':'Aceptado','asignado_id':str(e['_id'])})
+    if not p: abort(404)
+    return render_template('detalle_operativo.html',p=p,modo=modo,empleado=e,catalogo=list(productos.find({'estado':'Disponible'}).sort('nombre',1)) if modo=='tienda' else [])
 
 @app.post('/empleado/operacion/<id>')
 def operacion_empleado(id):
@@ -1353,6 +1363,33 @@ def operacion_empleado(id):
             if modo=='domicilio': cambios.update(seguimiento_estado='asignado',repartidor_nombre=e['nombre'])
         else:
             if pedido.get('asignado_id')!=eid: raise ValueError('Pedido asignado a otra persona.')
+            if accion=='cancelar':
+                motivo=request.form.get('motivo','').strip()
+                if not motivo or len(motivo)>500 or pedido.get('pago') or pedido.get('inventario_restaurado') or pedido.get('pase_estado')=='UTILIZADO': raise ValueError('Cancelación inválida.')
+                for item in pedido['productos']:
+                    if type(item['cantidad']) is not int or item['cantidad']<=0: raise ValueError('Cantidad inválida.')
+                    if not productos.update_one({'_id':ObjectId(item['producto_id'])},{'$inc':{'existencias':item['cantidad']}},session=tx).matched_count: raise ValueError('Producto eliminado; consulta al administrador.')
+                cambios.update(estado='Cancelado',seguimiento_estado='cancelado',pase_estado='CANCELADO',inventario_restaurado=True,fecha_restauracion=ahora,mensaje_admin=motivo)
+                pedidos.update_one(f,{'$set':cambios,'$push':{'historial_operaciones':{'accion':accion,'responsable':e['nombre'],'empleado_id':eid,'fecha':ahora,'motivo':motivo}}},session=tx)
+                return
+            if accion=='editar':
+                if modo!='tienda' or paso not in ('aceptado','preparando','listo') or pedido.get('pago') or pedido.get('pase_estado')!='ACTIVO': raise ValueError('Pedido no editable.')
+                pid=request.form.get('producto_id',''); cantidad=request.form.get('cantidad','')
+                if not ObjectId.is_valid(pid) or not cantidad.isdecimal() or len(cantidad)>3: raise ValueError('Cantidad inválida.')
+                cantidad=int(cantidad); detalle=pedido['productos']; anterior=next((i for i in detalle if i['producto_id']==pid),None); delta=cantidad-(anterior['cantidad'] if anterior else 0)
+                prod=productos.find_one({'_id':ObjectId(pid)},session=tx)
+                if not prod or (delta>0 and (prod.get('estado')!='Disponible' or prod.get('existencias',0)-prod.get('reservadas',0)<delta)): raise ValueError('Existencias insuficientes.')
+                if not anterior and not cantidad: raise ValueError('Selecciona una cantidad positiva.')
+                nuevo=[i for i in detalle if i['producto_id']!=pid]
+                if cantidad:
+                    precio=anterior['precio_centavos'] if anterior else prod['precio_centavos']
+                    nuevo.append(dict(producto_id=pid,nombre=anterior['nombre'] if anterior else prod['nombre'],cantidad=cantidad,precio_centavos=precio,subtotal_centavos=precio*cantidad))
+                if not nuevo: raise ValueError('El pedido debe conservar un producto; utiliza cancelar.')
+                productos.update_one({'_id':ObjectId(pid)},{'$inc':{'existencias':-delta}},session=tx)
+                subtotal=sum(i['subtotal_centavos'] for i in nuevo)
+                cambios.update(productos=nuevo,subtotal_centavos=subtotal,total_centavos=subtotal+pedido.get('envio_centavos',0),seguimiento_estado='preparando')
+                pedidos.update_one(f,{'$set':cambios,'$push':{'historial_operaciones':{'accion':accion,'responsable':e['nombre'],'empleado_id':eid,'fecha':ahora,'producto_id':pid,'cantidad':cantidad}}},session=tx)
+                return
             trans={'preparar':('aceptado','preparando'),'listo':('preparando','listo')} if modo=='tienda' else {'recolectar':('asignado','recolectado'),'salir':('recolectado','en_camino'),'llegar':('en_camino','domicilio')}
             if accion not in trans or paso!=trans[accion][0]: raise ValueError('Transición no permitida.')
             cambios['seguimiento_estado']=trans[accion][1]
@@ -1361,6 +1398,8 @@ def operacion_empleado(id):
         with cliente.start_session() as tx: tx.with_transaction(operar)
         flash('Operación registrada.','success')
     except (ValueError,PyMongoError) as exc: flash(str(exc) if isinstance(exc,ValueError) else 'No se confirmó la operación. Verifica el estado.','warning')
+    if pedidos.find_one({'_id':ObjectId(id),'estado':'Aceptado','asignado_id':eid,'modalidad':modo}):
+        return redirect(url_for('detalle_operativo',id=id))
     return redirect(url_for('panel_empleado' if modo=='tienda' else 'portal_reparto'))
 
 @app.post('/empleado/consultar')
@@ -1492,7 +1531,7 @@ def jornada_empleado():
     realizados = list(pedidos.find({"modalidad": modo, "estado": "Entregado", "pago.empleado_id": eid, "pago.fecha": rango}, {"folio":1,"pago":1}).sort("pago.fecha",-1))
     cancelados = list(pedidos.find({"modalidad":modo,"estado":{"$in":["Cancelado","Rechazado"]},"historial_operaciones":{"$elemMatch":{"empleado_id":eid,"accion":{"$in":["cancelar","rechazar"]},"fecha":rango}}}, {"folio":1,"estado":1,"mensaje_admin":1}))
     total = sum(p.get("pago",{}).get("total_centavos",0) for p in realizados)
-    return render_template("jornada.html", empleado=e, fecha=fecha.isoformat(), limite=limite.isoformat(), realizados=realizados, cancelados=cancelados, total=total, activo=activo)
+    return render_template("jornada.html", empleado=e, fecha=fecha.isoformat(), limite=limite.isoformat(), realizados=realizados, cancelados=cancelados, total=total, activo=activo, efectivo=sum(p["pago"]["total_centavos"] for p in realizados if p["pago"].get("metodo")=="efectivo"), tarjeta=sum(p["pago"]["total_centavos"] for p in realizados if p["pago"].get("metodo")=="tarjeta"))
 
 # Panel de administración
 @app.route("/admin")
