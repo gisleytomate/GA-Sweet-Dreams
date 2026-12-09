@@ -32,49 +32,14 @@
                             <strong>{{ pedido._id }}</strong>
                         </p>
                         
-{% if pedido.get('folio') %}<section class="sweet-pass mx-auto mb-4"><header><span class="sweet-pass-brand">G&A Sweet Dreams</span><small>S W E E T · P A S S</small></header><div class="sweet-pass-content"><span class="sweet-state">{{ 'RECHAZADO · QR NO VÁLIDO' if pedido.estado=='Rechazado' else {'ACTIVO':'QR VÁLIDO','UTILIZADO':'QR UTILIZADO','VENCIDO':'QR VENCIDO','CANCELADO':'QR CANCELADO'}.get(pedido.pase_estado,'QR NO VÁLIDO') }}</span><p class="small">Estado del pedido: {{ pedido.estado }}{% if pedido.mensaje_admin %} · {{ pedido.mensaje_admin }}{% endif %}</p><p class="small mt-3 mb-1">Folio de pedido</p><strong class="text-break">{{ pedido.folio }}</strong><div class="sweet-ticket-cut"></div>{% if qr_inline %}<img class="sweet-qr" width="260" height="260" src="data:image/png;base64,{{ qr_inline }}" alt="QR del pedido"><h5 class="mt-3">Tu pase para un momento dulce</h5><p class="small">{{ 'Presenta tu código al repartidor al recibir tu pedido.' if pedido.get('modalidad')=='domicilio' else 'Presenta tu código en caja al recoger tu pedido.' }} Válido hasta finalizar el día de entrega, hora de Cancún.</p><details><summary>Código manual</summary><code class="text-break">GA:{{ pedido.qr_token }}</code><button type="button" class="btn btn-outline-secondary btn-sm mt-2" data-copy-pass>Copiar código</button><span class="small d-block" aria-live="polite" data-copy-status></span></details>{% else %}<p class="mt-3">Este pase no está disponible para validación. Estado: {{ pedido.pase_estado or "Sin pase registrado" }}.</p>{% endif %}<div class="sweet-ticket-cut"></div><div class="d-flex justify-content-between gap-2"><div><small>Modalidad</small><strong class="d-block">{{ 'Delivery' if pedido.get('modalidad')=='domicilio' else 'Pick Up' }}</strong></div><div><small>Total MXN</small><strong class="d-block">${{ '%.2f'|format(pedido.total_centavos/100) }}</strong></div></div></div></section>{% endif %}
-                        <!-- Estado actual del pedido -->
-                         {% if pedido.estado == "Aceptado" %}
-                         
-                         <div class="alert alert-success mt-3">
-                            <h5>✅ ¡Pedido aceptado!</h5>
-                            <p class="mb-0">
-                                Tu pedido fue aceptado y está pendiente
-                                de preparación o entrega.
-                            </p>
-                        </div>
-                        
-                        {% elif pedido.estado == "Rechazado" %}
-                        
-                        <div class="alert alert-danger mt-3">
-                            <h5>❌ Pedido rechazado</h5>
-                            <p class="mb-0">
-                                Lamentablemente, no podemos aceptar
-                                tu pedido en esta ocasión.
-                            </p>
-                        </div>
-                        
-                        {% elif pedido.estado == "Entregado" %}
-                        
-                        <div class="alert alert-primary mt-3">
-                            <h5>📦 ¡Pedido entregado!</h5>
-                            <p class="mb-0">
-                                Tu pedido ha sido marcado como entregado.
-                                ¡Gracias por tu compra!
-                            </p>
-                        </div>
-                        {% else %}
-                        
-                        <div class="alert alert-warning mt-3">
-                            <h5>⏳ Pedido pendiente</h5>
-                            <p class="mb-0">
-                                Estamos revisando tu solicitud.
-                                Pronto conocerás su estado.
-                            </p>
-                        </div>
-                        
-                        {% endif %}
-                        
+{% if pedido.get('folio') %}<section class="sweet-pass mx-auto mb-4"><header><span class="sweet-pass-brand">G&A Sweet Dreams</span><small>S W E E T · P A S S</small></header><div class="sweet-pass-content"><span class="sweet-state">{{ 'RECHAZADO · QR NO VÁLIDO' if pedido.estado=='Rechazado' else 'QR CANCELADO' if pedido.estado=='Cancelado' else {'ACTIVO':'QR VÁLIDO','UTILIZADO':'QR UTILIZADO','VENCIDO':'QR VENCIDO','CANCELADO':'QR CANCELADO'}.get(pedido.pase_estado,'QR NO VÁLIDO') }}</span><p class="small">Estado del pedido: {{ pedido.estado }}{% if pedido.mensaje_admin %} · {{ pedido.mensaje_admin }}{% endif %}</p><p class="small mt-3 mb-1">Folio de pedido</p><strong class="text-break">{{ pedido.folio }}</strong><div class="sweet-ticket-cut"></div>{% if qr_inline %}<img class="sweet-qr" width="260" height="260" src="data:image/png;base64,{{ qr_inline }}" alt="QR del pedido">{% if pedido.pase_estado == "UTILIZADO" %}<h5 class="mt-3">Comprobante de entrega · QR utilizado</h5><p>Este código no puede volver a utilizarse.</p>{% else %}<h5 class="mt-3">Tu pase para un momento dulce</h5><p class="small">{{ 'Presenta tu código al repartidor al recibir tu pedido.' if pedido.get('modalidad')=='domicilio' else 'Presenta tu código en caja al recoger tu pedido.' }} Válido hasta finalizar el día de entrega, hora de Cancún.</p><details><summary>Código manual</summary><code class="text-break">GA:{{ pedido.qr_token }}</code><button type="button" class="btn btn-outline-secondary btn-sm mt-2" data-copy-pass>Copiar código</button><span class="small d-block" aria-live="polite" data-copy-status></span></details>{% endif %}{% elif pedido.pase_estado == "UTILIZADO" or pedido.estado == "Entregado" %}<h5 class="mt-3">Comprobante de entrega</h5><p>Pedido entregado. QR y folio inválidos para nuevas operaciones.</p>{% else %}<p class="mt-3">Este pase no está disponible para validación. Estado: {{ pedido.pase_estado or "Sin pase registrado" }}.</p>{% endif %}<div class="sweet-ticket-cut"></div><div class="d-flex justify-content-between gap-2"><div><small>Modalidad</small><strong class="d-block">{{ 'Delivery' if pedido.get('modalidad')=='domicilio' else 'Pick Up' }}</strong></div><div><small>Total MXN</small><strong class="d-block">${{ '%.2f'|format(pedido.total_centavos/100) }}</strong></div></div></div></section>{% endif %}
+{% set estado = pedido.estado %}{% set pase = pedido.pase_estado %}{% set paso = pedido.get('seguimiento_estado') %}
+{% if estado in ['Rechazado','Cancelado'] %}<div class="alert alert-danger mt-3"><h5>Pedido {{ estado|lower }}</h5><p>Tu pedido no continuará. Consulta el motivo indicado por la pastelería.</p></div>
+{% elif estado == 'Entregado' %}<div class="alert alert-success mt-3">Pedido entregado. Gracias por tu compra.</div>
+{% elif pase == 'VENCIDO' %}<div class="alert alert-warning mt-3">Tu pase digital ha vencido. Contacta a la pastelería.</div>
+{% elif estado == 'Aceptado' %}<div class="alert alert-success mt-3">{{ {'preparando':'Estamos elaborando tus postres.','listo':('Listo para reparto.' if pedido.modalidad=='domicilio' else 'Listo para recoger.'),'asignado':'Repartidor asignado.','recolectado':'Pedido recolectado.','en_camino':'Tu pedido está en camino.','domicilio':'Tu repartidor ha llegado.'}.get(paso,'Tu pedido fue aceptado.') }}</div>
+{% elif estado == 'Pendiente' %}<div class="alert alert-warning mt-3">Estamos revisando tu solicitud.</div>
+{% else %}<div class="alert alert-info">Estado: {{ estado }}</div>{% endif %}
                         <!-- Mensaje del administrador -->
                          {% if pedido.mensaje_admin %}
                          

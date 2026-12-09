@@ -1370,6 +1370,20 @@ def detalle_operativo(id):
     if not p: abort(404)
     return render_template('detalle_operativo.html',p=p,modo=modo,empleado=e,catalogo=list(productos.find({'estado':'Disponible'}).sort('nombre',1)) if modo=='tienda' else [])
 
+@app.get('/empleado/pedido/<id>/entrega')
+def entrega_operativa(id):
+    e=empleado_actual()
+    if session.get('rol')!='empleado' or not e or e.get('jornada_estado')!='trabajando': abort(403)
+    if not ObjectId.is_valid(id): abort(404)
+    modo='tienda' if e['puesto']=='cajero' else 'domicilio'
+    p=pedidos.find_one({'_id':ObjectId(id),'modalidad':modo,'estado':'Aceptado','asignado_id':str(e['_id']),'seguimiento_estado':'listo' if modo=='tienda' else 'domicilio'})
+    if not p: abort(404)
+    p=actualizar_vencimiento(p)
+    if p.get('pase_estado')!='ACTIVO':
+        flash('Código inválido. El pase no está activo.','warning')
+        return redirect(url_for('detalle_operativo',id=id))
+    return render_template('empleado.html',pedido=p,p=p,modo=modo,validado=False)
+
 @app.post('/empleado/operacion/<id>')
 def operacion_empleado(id):
     e = empleado_actual()
@@ -1440,7 +1454,7 @@ def consultar_pase():
     modo='tienda' if e['puesto']=='cajero' else 'domicilio'; eid=str(e['_id'])
     destino=url_for('panel_empleado' if modo=='tienda' else 'portal_reparto')
     esperado=request.form.get('pedido_id','')
-    if ObjectId.is_valid(esperado): destino=url_for('detalle_operativo',id=esperado)
+    if ObjectId.is_valid(esperado): destino=url_for('entrega_operativa' if request.form.get('finalizar')=='1' else 'detalle_operativo',id=esperado)
     def error(m):
         flash(m,'warning'); return redirect(destino)
     if not es_folio and not re.fullmatch(r'[A-Za-z0-9_-]{43}',codigo): return error('Código QR inválido. Escanea el pase del pedido, no el QR de un producto.')
@@ -1448,13 +1462,14 @@ def consultar_pase():
     def identificar(tx):
         if not empleados.update_one({'_id':e['_id'],'activo':True,'version':e['version'],'jornada_estado':'trabajando'},{'$inc':{'operaciones_version':1}},session=tx).matched_count: raise ValueError('Jornada no activa.')
         p=pedidos.find_one({'folio':codigo} if es_folio else {'qr_token':codigo},session=tx)
-        if not p: raise ValueError('Folio no encontrado.' if es_folio else 'QR inexistente. Verifica el código.')
+        if not p: raise ValueError('Código inválido. QR o folio inexistente.')
+        if p.get('estado')=='Entregado' or p.get('pase_estado')=='UTILIZADO': raise ValueError('Código inválido. Este pedido ya fue entregado; su QR y folio no pueden reutilizarse.')
         if p.get('modalidad')!=modo: raise ValueError('Modalidad incorrecta: este pedido corresponde a '+('Delivery.' if modo=='tienda' else 'Pick Up.'))
         if esperado and str(p['_id'])!=esperado: raise ValueError('El QR corresponde a otro pedido.')
-        if p.get('estado')=='Rechazado': raise ValueError('Este pedido fue rechazado.')
+        if p.get('estado')=='Rechazado': raise ValueError('Código inválido. Este pedido fue rechazado.')
         estado=p.get('pase_estado')
-        if estado!='ACTIVO': raise ValueError({'UTILIZADO':'Este QR ya fue utilizado.','VENCIDO':'El pase digital ha vencido.','CANCELADO':'Este pedido fue cancelado.'}.get(estado,'Pase no válido.'))
-        if not p.get('pase_vence') or p['pase_vence']<=ahora: raise ValueError('El pase digital ha vencido.')
+        if estado!='ACTIVO': raise ValueError({'UTILIZADO':'Este QR ya fue utilizado.','VENCIDO':'Código inválido. El pase digital ha vencido.','CANCELADO':'Código inválido. Este pedido fue cancelado.'}.get(estado,'Pase no válido.'))
+        if not p.get('pase_vence') or p['pase_vence']<=ahora: raise ValueError('Código inválido. El pase digital ha vencido.')
         if p.get('estado')!='Aceptado': raise ValueError('El pedido todavía requiere aceptación de administración.')
         if p.get('asignado_id') and p['asignado_id']!=eid: raise ValueError('Otro empleado está atendiendo este pedido.')
         if not p.get('asignado_id'):
@@ -1468,8 +1483,10 @@ def consultar_pase():
         with cliente.start_session() as tx: pedido=tx.with_transaction(identificar)
     except ValueError as exc: return error(str(exc))
     except PyMongoError: return error('No se pudo validar el QR. Intenta nuevamente.')
-    if not es_folio and pedido.get('seguimiento_estado')==('listo' if modo=='tienda' else 'domicilio'):
-        return render_template('empleado.html',pedido=pedido,modo=modo)
+    if esperado and not es_folio and request.form.get('finalizar')=='1' and pedido.get('seguimiento_estado')==('listo' if modo=='tienda' else 'domicilio'):
+        return render_template('empleado.html',pedido=pedido,modo=modo,validado=True)
+    if es_folio and esperado and request.form.get('finalizar')=='1':
+        return error('El folio no autoriza la entrega. Escanea el QR o introduce su código privado.')
     if es_folio:
         flash('Pedido localizado por folio. Para cobrar y entregar, valida el QR o su código privado.','info')
         return redirect(url_for('detalle_operativo',id=pedido['_id']))
@@ -1485,7 +1502,7 @@ def entregar_pase():
     def cobrar(tx):
         if not empleados.update_one({'_id':e['_id'],'activo':True,'version':e['version'],'jornada_estado':'trabajando'},{'$inc':{'operaciones_version':1}},session=tx).matched_count: raise ValueError('Jornada no activa.')
         p=pedidos.find_one(f,session=tx)
-        if not p: raise ValueError('Pedido no habilitado o QR ya utilizado.')
+        if not p: raise ValueError('Código inválido. Pedido no habilitado o QR ya utilizado.')
         total=p['total_centavos']; metodo=request.form.get('metodo')
         if metodo=='tarjeta': recibido=total
         elif metodo=='efectivo':
