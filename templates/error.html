@@ -46,14 +46,14 @@
                 </div>
 
                 <p class="text-muted mt-4">
-                    Puedes regresar al catálogo
+                    Puedes regresar a la aplicación
                     e intentarlo nuevamente.
                 </p>
 
                 <!-- Regresar -->
-                <a href="{{ url_for('inicio') }}"
+                <a href="{{ url_for('business' if portal_business else 'inicio') }}"
                    class="btn btn-dorado mt-2">
-                    ♡ Volver al catálogo
+                    {{ "Volver a G&A Business" if portal_business else "Volver al catálogo" }}
                 </a>
 
             </div>

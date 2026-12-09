@@ -106,7 +106,7 @@
         <div class="container py-5">
 
             {% with mensajes = get_flashed_messages(with_categories=true) %}
-            {% for categoria, mensaje in mensajes %}<div class="container mt-3"><div class="alert alert-{{ categoria }}" role="alert">{{ mensaje }}</div></div>{% endfor %}
+            {% for categoria, mensaje in mensajes %}<div class="container mt-3"><div class="alert alert-{{ categoria }} alert-dismissible fade show ga-notice" role="alert"><strong>{{ {"danger":"Error", "warning":"Atención", "success":"Operación completada", "info":"Información"}.get(categoria,"Aviso") }}</strong><div>{{ mensaje }}</div><button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Cerrar"></button></div></div>{% endfor %}
             {% endwith %}
             {% block contenido %}
             {% endblock %}

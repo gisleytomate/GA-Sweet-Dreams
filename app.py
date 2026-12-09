@@ -228,12 +228,12 @@ def login():
         contrasena = request.form.get("contrasena", "")
 
         if rol == "empleado":
-            empleado = empleados.find_one({"correo": usuario.lower(), "activo": True})
-            if empleado and check_password_hash(empleado["password_hash"], contrasena):
+            empleado = empleados.find_one({"correo": usuario.lower()})
+            if empleado and empleado.get("activo") and check_password_hash(empleado["password_hash"], contrasena):
                 session.clear()
                 session.update(rol="empleado", empleado_id=str(empleado["_id"]), usuario=empleado["correo"], puesto=empleado["puesto"], version_empleado=empleado.get("version", 0))
                 return redirect(url_for("portal_reparto" if empleado["puesto"] == "repartidor" else "panel_empleado"))
-            return render_template("login.html", error="Usuario o contraseña incorrectos.", rol=rol)
+            return render_template("login.html", error=("Completa el correo y la contraseña." if not usuario or not contrasena else "Usuario incorrecto. Verifica tu correo." if not empleado else "Tu cuenta está desactivada. Contacta al administrador." if not empleado.get("activo") else "Contraseña incorrecta. Vuelve a intentarlo."), rol=rol)
         usuario_config = ADMIN_USUARIO if rol == "admin" else os.environ.get("EMPLEADO_USUARIO")
         hash_config = ADMIN_PASSWORD_HASH if rol == "admin" else os.environ.get("EMPLEADO_PASSWORD_HASH")
         usuario_valido = (
@@ -256,7 +256,7 @@ def login():
             session["es_admin"] = rol == "admin"
             return redirect(url_for("centro_admin" if rol == "admin" else "panel_empleado"))
 
-        error = "Usuario o contraseña incorrectos."
+        error = "Completa el usuario y la contraseña." if not usuario or not contrasena else "Usuario incorrecto. Vuelve a intentarlo." if not usuario_valido else "Contraseña incorrecta. Vuelve a intentarlo."
 
     return render_template("login.html", error=error, rol=rol)
 
@@ -945,7 +945,7 @@ def registro_cliente():
         direccion = request.form.get("direccion", "").strip()
         clave = request.form.get("password", "")
         if not datos_cliente_validos(nombre, telefono) or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", correo) or len(correo)>254 or not 1 <= len(direccion)<=300 or not 8<=len(clave)<=128 or clave != request.form.get("confirmacion"):
-            error = "Revisa tus datos y confirma una contraseña de al menos 8 caracteres."
+            error = ("Escribe un nombre válido (1 a 100 caracteres)." if not 1 <= len(nombre) <= 100 else "Introduce un teléfono válido." if not datos_cliente_validos(nombre, telefono) else "Introduce un correo válido." if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", correo) or len(correo)>254 else "Introduce una dirección de hasta 300 caracteres." if not 1 <= len(direccion)<=300 else "La contraseña debe tener entre 8 y 128 caracteres." if not 8<=len(clave)<=128 else "Las contraseñas no coinciden.")
         else:
             cuentas_clientes.create_index("correo", unique=True)
             try:
@@ -972,7 +972,7 @@ def login_cliente():
             session.pop("mis_pedidos", None)
             session.pop("_csrf_token", None)
             return redirect(url_for(destino_cliente()))
-        error = "Correo o contraseña incorrectos."
+        error = "Completa el correo y la contraseña." if not correo or not clave else "Correo o contraseña incorrectos. Verifica tus datos y vuelve a intentarlo."
     return render_template("cuenta_cliente.html", registro=False, error=error, destino=destino_cliente())
 
 @app.post("/cuenta/logout")
@@ -1330,13 +1330,13 @@ def panel_operativo():
     activo = e.get('jornada_estado')=='trabajando'
     filtro = {'modalidad':modo,'estado':'Aceptado'}
     propios = list(pedidos.find(dict(filtro, asignado_id=eid))) if activo else []
-    disponibles = list(pedidos.find(dict(filtro, asignado_id=None, seguimiento_estado={'$in':['aceptado','preparando','listo'] if modo=='tienda' else ['listo']}))) if activo else []
+    disponibles = list(pedidos.find({'modalidad':modo,'asignado_id':None,'estado':{'$in':['Pendiente','Aceptado']}}).sort('fecha_registro',1)) if activo else []
     return render_template('operativo.html', empleado=e, activo=activo, propios=propios, disponibles=disponibles, modo=modo, catalogo=list(productos.find({'estado':'Disponible'}).sort('nombre',1)) if activo and modo=='tienda' else [])
 
 @app.get('/empleado/pedido/<id>')
 def detalle_operativo(id):
     e=empleado_actual()
-    if session.get('rol')!='empleado' or not e or e.get('jornada_estado')!='trabajando': abort(403)
+    if session.get('rol')!='empleado' or not e or e.get('jornada_estado')!='trabajando': abort(403, description='Debes iniciar sesión como empleado y tener una jornada activa.')
     if not ObjectId.is_valid(id): abort(404)
     modo='tienda' if e['puesto']=='cajero' else 'domicilio'
     p=pedidos.find_one({'_id':ObjectId(id),'modalidad':modo,'estado':'Aceptado','asignado_id':str(e['_id'])})
@@ -1346,7 +1346,7 @@ def detalle_operativo(id):
 @app.post('/empleado/operacion/<id>')
 def operacion_empleado(id):
     e = empleado_actual()
-    if session.get('rol')!='empleado' or not e or e.get('jornada_estado')!='trabajando': abort(403)
+    if session.get('rol')!='empleado' or not e or e.get('jornada_estado')!='trabajando': abort(403, description='Debes iniciar sesión como empleado y tener una jornada activa.')
     if not ObjectId.is_valid(id): abort(404)
     eid = str(e['_id']); modo = 'tienda' if e['puesto']=='cajero' else 'domicilio'
     accion = request.form.get('accion'); ahora = datetime.now(timezone.utc)
@@ -1365,7 +1365,7 @@ def operacion_empleado(id):
             if pedido.get('asignado_id')!=eid: raise ValueError('Pedido asignado a otra persona.')
             if accion=='cancelar':
                 motivo=request.form.get('motivo','').strip()
-                if not motivo or len(motivo)>500 or pedido.get('pago') or pedido.get('inventario_restaurado') or pedido.get('pase_estado')=='UTILIZADO': raise ValueError('Cancelación inválida.')
+                if not motivo or len(motivo)>500 or pedido.get('pago') or pedido.get('inventario_restaurado') or pedido.get('pase_estado')=='UTILIZADO': raise ValueError('Escribe un motivo de cancelación de hasta 500 caracteres; no se pueden cancelar pedidos pagados o ya cancelados.')
                 for item in pedido['productos']:
                     if type(item['cantidad']) is not int or item['cantidad']<=0: raise ValueError('Cantidad inválida.')
                     if not productos.update_one({'_id':ObjectId(item['producto_id'])},{'$inc':{'existencias':item['cantidad']}},session=tx).matched_count: raise ValueError('Producto eliminado; consulta al administrador.')
@@ -1405,18 +1405,23 @@ def operacion_empleado(id):
 @app.post('/empleado/consultar')
 def consultar_pase():
     e=empleado_actual()
-    if not e or e.get('jornada_estado')!='trabajando': abort(403)
+    if not e or e.get('jornada_estado')!='trabajando': abort(403, description='Debes iniciar tu jornada para realizar esta operación.')
     codigo=request.form.get('codigo','').strip().removeprefix('GA:')
     modo='tienda' if e['puesto']=='cajero' else 'domicilio'
     pedido=pedidos.find_one({'qr_token':codigo,'modalidad':modo,'asignado_id':str(e['_id'])})
-    if not pedido: flash('QR inválido o pedido no asignado a ti.','warning'); return redirect(url_for('panel_empleado' if modo=='tienda' else 'portal_reparto'))
+    if not pedido:
+        flash('El QR no corresponde a un pedido asignado a ti de tu modalidad. Verifica el código y la asignación.','warning')
+        return redirect(url_for('panel_empleado' if modo=='tienda' else 'portal_reparto'))
     pedido=actualizar_vencimiento(pedido)
+    estado_pase=pedido.get('pase_estado')
+    if estado_pase!='ACTIVO':
+        flash({'UTILIZADO':'Este QR ya fue utilizado.','VENCIDO':'El pase digital ha vencido.','CANCELADO':'El pedido fue cancelado.'}.get(estado_pase,'El pase no está activo.'),'warning')
     return render_template('empleado.html',pedido=pedido,modo=modo)
 
 @app.post('/empleado/entregar')
 def entregar_pase():
     e=empleado_actual()
-    if not e or e.get('jornada_estado')!='trabajando': abort(403)
+    if not e or e.get('jornada_estado')!='trabajando': abort(403, description='Debes iniciar tu jornada para realizar esta operación.')
     modo='tienda' if e['puesto']=='cajero' else 'domicilio'; eid=str(e['_id']); ahora=datetime.now(timezone.utc)
     f={'qr_token':request.form.get('codigo',''),'modalidad':modo,'asignado_id':eid,'estado':'Aceptado','pase_estado':'ACTIVO','pase_vence':{'$gt':ahora},'seguimiento_estado':'listo' if modo=='tienda' else 'domicilio'}
     def cobrar(tx):
@@ -1900,17 +1905,21 @@ def error_mongo(error):
 
 # Errores de peticiones
 @app.errorhandler(400)
+@app.errorhandler(403)
 @app.errorhandler(404)
 @app.errorhandler(409)
 def error_peticion(error):
+    mensajes = {400: "La solicitud contiene datos inválidos. Revisa los campos.", 403: "No tienes permiso para esta operación.", 404: "No encontramos el recurso solicitado.", 409: "El estado cambió. Actualiza la página e inténtalo nuevamente."}
+    from werkzeug.exceptions import default_exceptions
+    mensaje = mensajes.get(error.code, error.description) if error.description == default_exceptions[error.code].description else error.description
     if request.path.startswith("/api/"):
         return jsonify({
-            "error": error.description
+            "error": mensaje
         }), error.code
 
     return render_template(
         "error.html",
-        mensaje=error.description
+        mensaje=mensaje
     ), error.code
 
 
