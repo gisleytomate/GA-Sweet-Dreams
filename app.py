@@ -18,6 +18,7 @@ from pymongo.errors import DuplicateKeyError
 import re
 
 import io
+import base64
 import qrcode
 from flask import send_file
 
@@ -1282,6 +1283,11 @@ def pedido_confirmado(id, token):
         abort(404, description="Pedido no encontrado.")
 
     pedido = actualizar_vencimiento(pedido)
+    qr_inline = None
+    if pedido.get("pase_estado") == "ACTIVO" and pedido.get("qr_token") and pedido.get("estado") not in ("Rechazado", "Cancelado", "Entregado"):
+        buffer = io.BytesIO()
+        qrcode.make("GA:" + pedido["qr_token"]).save(buffer, format="PNG")
+        qr_inline = base64.b64encode(buffer.getvalue()).decode("ascii")
     # Preparar mensaje para WhatsApp
     lineas_productos = []
 
@@ -1316,7 +1322,7 @@ def pedido_confirmado(id, token):
     return render_template(
         "pedido_confirmado.html",
         pedido=pedido,
-        enlace_whatsapp=enlace_whatsapp
+        enlace_whatsapp=enlace_whatsapp, qr_inline=qr_inline
     )
 
 
@@ -1426,18 +1432,49 @@ def operacion_empleado(id):
 @app.post('/empleado/consultar')
 def consultar_pase():
     e=empleado_actual()
-    if not e or e.get('jornada_estado')!='trabajando': abort(403, description='Debes iniciar tu jornada para realizar esta operación.')
-    codigo=request.form.get('codigo','').strip().removeprefix('GA:')
-    modo='tienda' if e['puesto']=='cajero' else 'domicilio'
-    pedido=pedidos.find_one({'qr_token':codigo,'modalidad':modo,'asignado_id':str(e['_id'])})
-    if not pedido:
-        flash('El QR no corresponde a un pedido asignado a ti de tu modalidad. Verifica el código y la asignación.','warning')
-        return redirect(url_for('panel_empleado' if modo=='tienda' else 'portal_reparto'))
-    pedido=actualizar_vencimiento(pedido)
-    estado_pase=pedido.get('pase_estado')
-    if estado_pase!='ACTIVO':
-        flash({'UTILIZADO':'Este QR ya fue utilizado.','VENCIDO':'El pase digital ha vencido.','CANCELADO':'El pedido fue cancelado.'}.get(estado_pase,'El pase no está activo.'),'warning')
-    return render_template('empleado.html',pedido=pedido,modo=modo)
+    if session.get('rol')!='empleado' or not e or e.get('jornada_estado')!='trabajando': abort(403, description='Debes iniciar tu jornada para escanear.')
+    codigo=request.form.get('codigo','').strip()
+    es_folio=bool(re.fullmatch(r'GA-[0-9A-Fa-f]{20}',codigo,re.IGNORECASE))
+    if codigo[:3].upper()=='GA:': codigo=codigo[3:].strip()
+    if es_folio: codigo=codigo.upper()
+    modo='tienda' if e['puesto']=='cajero' else 'domicilio'; eid=str(e['_id'])
+    destino=url_for('panel_empleado' if modo=='tienda' else 'portal_reparto')
+    esperado=request.form.get('pedido_id','')
+    if ObjectId.is_valid(esperado): destino=url_for('detalle_operativo',id=esperado)
+    def error(m):
+        flash(m,'warning'); return redirect(destino)
+    if not es_folio and not re.fullmatch(r'[A-Za-z0-9_-]{43}',codigo): return error('Código QR inválido. Escanea el pase del pedido, no el QR de un producto.')
+    ahora=datetime.now(timezone.utc)
+    def identificar(tx):
+        if not empleados.update_one({'_id':e['_id'],'activo':True,'version':e['version'],'jornada_estado':'trabajando'},{'$inc':{'operaciones_version':1}},session=tx).matched_count: raise ValueError('Jornada no activa.')
+        p=pedidos.find_one({'folio':codigo} if es_folio else {'qr_token':codigo},session=tx)
+        if not p: raise ValueError('Folio no encontrado.' if es_folio else 'QR inexistente. Verifica el código.')
+        if p.get('modalidad')!=modo: raise ValueError('Modalidad incorrecta: este pedido corresponde a '+('Delivery.' if modo=='tienda' else 'Pick Up.'))
+        if esperado and str(p['_id'])!=esperado: raise ValueError('El QR corresponde a otro pedido.')
+        if p.get('estado')=='Rechazado': raise ValueError('Este pedido fue rechazado.')
+        estado=p.get('pase_estado')
+        if estado!='ACTIVO': raise ValueError({'UTILIZADO':'Este QR ya fue utilizado.','VENCIDO':'El pase digital ha vencido.','CANCELADO':'Este pedido fue cancelado.'}.get(estado,'Pase no válido.'))
+        if not p.get('pase_vence') or p['pase_vence']<=ahora: raise ValueError('El pase digital ha vencido.')
+        if p.get('estado')!='Aceptado': raise ValueError('El pedido todavía requiere aceptación de administración.')
+        if p.get('asignado_id') and p['asignado_id']!=eid: raise ValueError('Otro empleado está atendiendo este pedido.')
+        if not p.get('asignado_id'):
+            if p.get('seguimiento_estado') not in (['aceptado','preparando','listo'] if modo=='tienda' else ['listo']): raise ValueError('El pedido todavía no está disponible para tu puesto.')
+            cambios={'asignado_id':eid,'asignado_nombre':e['nombre'],'fecha_actualizacion':ahora}
+            if modo=='domicilio': cambios.update(seguimiento_estado='asignado',repartidor_nombre=e['nombre'])
+            pedidos.update_one({'_id':p['_id'],'asignado_id':None},{'$set':cambios,'$push':{'historial_operaciones':{'accion':'tomar','responsable':e['nombre'],'empleado_id':eid,'fecha':ahora}}},session=tx)
+            p.update(cambios)
+        return p
+    try:
+        with cliente.start_session() as tx: pedido=tx.with_transaction(identificar)
+    except ValueError as exc: return error(str(exc))
+    except PyMongoError: return error('No se pudo validar el QR. Intenta nuevamente.')
+    if not es_folio and pedido.get('seguimiento_estado')==('listo' if modo=='tienda' else 'domicilio'):
+        return render_template('empleado.html',pedido=pedido,modo=modo)
+    if es_folio:
+        flash('Pedido localizado por folio. Para cobrar y entregar, valida el QR o su código privado.','info')
+        return redirect(url_for('detalle_operativo',id=pedido['_id']))
+    flash('QR válido. Pedido identificado correctamente.','success')
+    return redirect(url_for('detalle_operativo',id=pedido['_id']))
 
 @app.post('/empleado/entregar')
 def entregar_pase():
