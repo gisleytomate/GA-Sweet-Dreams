@@ -1493,6 +1493,84 @@ def periodo_business():
 def resumen_ventas(inicio, fin, individual=False):
     return list(pedidos.aggregate([{"$match":{"estado":"Entregado", "pago.fecha":{"$gte":inicio,"$lt":fin}, "pago.total_centavos":{"$type":"number"}}}, {"$group":{"_id":"$pago.empleado_id" if individual else None,"total":{"$sum":"$pago.total_centavos"},"cantidad":{"$sum":1}}}]))
 
+def utc_fecha(v):
+    return v.replace(tzinfo=timezone.utc) if v.tzinfo is None else v.astimezone(timezone.utc)
+
+def horas_jornada(eventos, inicio, fin):
+    fin=min(fin,datetime.now(timezone.utc)); estado='fuera'; anterior=inicio; segundos={'trabajando':0,'descanso':0}; entradas=salidas=0
+    for ev in sorted((x for x in eventos if isinstance(x.get('fecha'),datetime)),key=lambda x:utc_fecha(x['fecha'])):
+        fecha=utc_fecha(ev['fecha'])
+        if fecha>=fin: break
+        if fecha>=inicio:
+            if estado in segundos: segundos[estado]+=max(0,(fecha-anterior).total_seconds())
+            anterior=fecha
+            entradas+=ev.get('accion')=='iniciar'; salidas+=ev.get('accion')=='finalizar'
+        estado={'iniciar':'trabajando','regresar':'trabajando','descanso':'descanso','finalizar':'fuera'}.get(ev.get('accion'),estado)
+    if estado in segundos: segundos[estado]+=max(0,(fin-anterior).total_seconds())
+    return dict(trabajo=round(segundos['trabajando']/3600,2),descanso=round(segundos['descanso']/3600,2),entradas=entradas,salidas=salidas)
+
+@app.get('/business/clientes')
+@administrador_requerido
+def clientes_admin():
+    q=request.args.get('q','').strip()[:100]; filtro={'$or':[{k:{'$regex':re.escape(q),'$options':'i'}} for k in ('nombre','correo','telefono')]} if q else {}
+    pagina=max(1,request.args.get('pagina',1,type=int)); lista=list(cuentas_clientes.find(filtro,{'nombre':1,'correo':1,'telefono':1}).sort('nombre',1).skip((pagina-1)*50).limit(50))
+    return render_template('clientes_admin.html',lista=lista,q=q,pagina=pagina,mas=cuentas_clientes.count_documents(filtro)>pagina*50)
+
+@app.get('/business/clientes/<id>')
+@administrador_requerido
+def cliente_admin(id):
+    if not ObjectId.is_valid(id): abort(404)
+    c=cuentas_clientes.find_one({'_id':ObjectId(id)},{'password_hash':0})
+    if not c: abort(404)
+    lista=list(pedidos.find({'cliente_id':c['_id']},{'qr_token':0,'token_confirmacion':0}).sort('fecha_registro',-1))
+    return render_template('cliente_admin.html',c=c,lista=lista,total=sum(p.get('pago',{}).get('total_centavos',0) for p in lista if p.get('estado')=='Entregado'))
+
+@app.get('/business/reportes')
+@administrador_requerido
+def reportes_admin():
+    periodo,inicio,fin=periodo_business(); rango={'$gte':inicio,'$lt':fin}
+    ventas=list(pedidos.find({'estado':'Entregado','pago.fecha':rango},{'pago':1,'modalidad':1,'folio':1,'envio_centavos':1}))
+    personal=list(empleados.find({}, {'password_hash':0})); filas=[]
+    for e in personal:
+        eid=str(e['_id']); propias=[p for p in ventas if p['pago'].get('empleado_id')==eid]
+        cancelados=pedidos.count_documents({'estado':{'$in':['Cancelado','Rechazado']},'historial_operaciones':{'$elemMatch':{'empleado_id':eid,'accion':{'$in':['cancelar','rechazar']},'fecha':rango}}})
+        filas.append(dict(nombre=e['nombre'],puesto=e['puesto'],estado=e.get('jornada_estado','fuera'),cantidad=len(propias),total=sum(p['pago'].get('total_centavos',0) for p in propias),cancelados=cancelados,**horas_jornada(e.get('jornada_historial',[]),inicio,fin)))
+    total=sum(p['pago'].get('total_centavos',0) for p in ventas); efectivo=sum(p['pago'].get('total_centavos',0) for p in ventas if p['pago'].get('metodo')=='efectivo'); tarjeta=sum(p['pago'].get('total_centavos',0) for p in ventas if p['pago'].get('metodo')=='tarjeta')
+    auditoria=list(pedidos.aggregate([{'$match':{'historial_operaciones.fecha':rango}},{'$unwind':'$historial_operaciones'},{'$match':{'historial_operaciones.fecha':rango}},{'$sort':{'historial_operaciones.fecha':-1}},{'$limit':100},{'$project':{'folio':1,'evento':'$historial_operaciones'}}]))
+    if request.args.get('exportar')=='csv':
+        import csv
+        salida=io.StringIO(); w=csv.writer(salida); w.writerow(['Empleado','Puesto','Pedidos realizados','Ingresos MXN','Cancelados','Horas trabajadas','Horas descanso','Entradas','Salidas'])
+        def seguro(v): return "'"+v if isinstance(v,str) and v.lstrip().startswith(('=','+','-','@','\t','\r')) else v
+        for f in filas: w.writerow([seguro(f['nombre']),f['puesto'],f['cantidad'],f['total']/100,f['cancelados'],f['trabajo'],f['descanso'],f['entradas'],f['salidas']])
+        w.writerow(['TOTAL NEGOCIO','',len(ventas),total/100]); w.writerow(['Efectivo','','',efectivo/100]); w.writerow(['Tarjeta','','',tarjeta/100]); w.writerow(['Otros','','',(total-efectivo-tarjeta)/100]); return send_file(BytesIO(salida.getvalue().encode('utf-8-sig')),mimetype='text/csv',as_attachment=True,download_name='reporte-'+periodo+'.csv')
+    return render_template('reportes_admin.html',periodo=periodo,periodos=PERIODOS_BUSINESS,filas=filas,total=total,efectivo=efectivo,tarjeta=tarjeta,cantidad=len(ventas),envios=sum(p.get('envio_centavos',0) for p in ventas),auditoria=auditoria)
+
+@app.post('/business/pedidos/<id>/reasignar')
+@administrador_requerido
+def reasignar_pedido(id):
+    destino=url_for('administrar_pedidos'); eid=request.form.get('empleado_id',''); motivo=request.form.get('motivo','').strip(); anterior=request.form.get('anterior','')
+    if not ObjectId.is_valid(id) or (eid and not ObjectId.is_valid(eid)) or not 1<=len(motivo)<=500: flash('Selecciona un responsable válido y escribe el motivo.','warning'); return redirect(destino)
+    ahora=datetime.now(timezone.utc)
+    def operar(tx):
+        p=pedidos.find_one({'_id':ObjectId(id),'estado':'Aceptado'},session=tx)
+        if not p or p.get('pago') or p.get('pase_estado')!='ACTIVO' or (p.get('asignado_id') or '')!=anterior: raise ValueError('El pedido cambió o ya no está disponible.')
+        modo=p.get('modalidad'); paso=p.get('seguimiento_estado'); puesto={'tienda':'cajero','domicilio':'repartidor'}.get(modo)
+        if not puesto or paso not in (('aceptado','preparando','listo') if modo=='tienda' else ('listo','asignado')): raise ValueError('No se puede reasignar un pedido en tránsito o recolectado.')
+        e=None
+        if eid:
+            e=empleados.find_one({'_id':ObjectId(eid),'activo':True,'puesto':puesto,'jornada_estado':'trabajando'},session=tx)
+            if not e: raise ValueError('El empleado debe estar activo, en turno y tener el puesto correcto.')
+            empleados.update_one({'_id':e['_id']},{'$inc':{'operaciones_version':1}},session=tx)
+        cambios={'asignado_id':eid or None,'asignado_nombre':e['nombre'] if e else None,'fecha_actualizacion':ahora}
+        if modo=='domicilio': cambios.update(seguimiento_estado='asignado' if e else 'listo',repartidor_nombre=e['nombre'] if e else None)
+        pedidos.update_one({'_id':p['_id']},{'$set':cambios,'$push':{'historial_operaciones':{'accion':'reasignar','responsable':session.get('usuario','administrador'),'fecha':ahora,'motivo':motivo,'anterior':anterior,'nuevo':eid}}},session=tx)
+    try:
+        with cliente.start_session() as tx: tx.with_transaction(operar)
+        flash('Responsable actualizado.','success')
+    except ValueError as exc: flash(str(exc),'warning')
+    except PyMongoError: flash('No se confirmó la reasignación. Verifica el pedido.','danger')
+    return redirect(destino)
+
 @app.get("/business/centro")
 @administrador_requerido
 def centro_admin():
@@ -1536,7 +1614,7 @@ def jornada_empleado():
     realizados = list(pedidos.find({"modalidad": modo, "estado": "Entregado", "pago.empleado_id": eid, "pago.fecha": rango}, {"folio":1,"pago":1}).sort("pago.fecha",-1))
     cancelados = list(pedidos.find({"modalidad":modo,"estado":{"$in":["Cancelado","Rechazado"]},"historial_operaciones":{"$elemMatch":{"empleado_id":eid,"accion":{"$in":["cancelar","rechazar"]},"fecha":rango}}}, {"folio":1,"estado":1,"mensaje_admin":1}))
     total = sum(p.get("pago",{}).get("total_centavos",0) for p in realizados)
-    return render_template("jornada.html", empleado=e, fecha=fecha.isoformat(), limite=limite.isoformat(), realizados=realizados, cancelados=cancelados, total=total, activo=activo, efectivo=sum(p["pago"]["total_centavos"] for p in realizados if p["pago"].get("metodo")=="efectivo"), tarjeta=sum(p["pago"]["total_centavos"] for p in realizados if p["pago"].get("metodo")=="tarjeta"))
+    return render_template("jornada.html", empleado=e, horas=horas_jornada(e.get("jornada_historial",[]),inicio.astimezone(timezone.utc),fin.astimezone(timezone.utc)), fecha=fecha.isoformat(), limite=limite.isoformat(), realizados=realizados, cancelados=cancelados, total=total, activo=activo, efectivo=sum(p["pago"]["total_centavos"] for p in realizados if p["pago"].get("metodo")=="efectivo"), tarjeta=sum(p["pago"]["total_centavos"] for p in realizados if p["pago"].get("metodo")=="tarjeta"))
 
 # Panel de administración
 @app.route("/admin")
@@ -1578,7 +1656,7 @@ def administrar_pedidos():
     estado = request.args.get("estado", "Todos")
     if estado not in conteos: estado = "Todos"
     visibles = [p for p in lista if estado == "Todos" or estado_visual(p)==estado]
-    return render_template("admin_pedidos.html", lista_pedidos=visibles, modalidad=modalidad, conteos=conteos, total=len(lista), estado=estado)
+    return render_template("admin_pedidos.html", lista_pedidos=visibles, modalidad=modalidad, conteos=conteos, total=len(lista), estado=estado, responsables=list(empleados.find({"activo":True,"jornada_estado":"trabajando"},{"nombre":1,"puesto":1})))
 
 
 # Actualizar el estado de un pedido

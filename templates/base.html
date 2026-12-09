@@ -93,7 +93,7 @@
       <div class="offcanvas-header"><h2 class="offcanvas-title" id="businessMenuTitle">G&A Business</h2><button type="button" class="btn-close btn-close-white" data-bs-dismiss="offcanvas" aria-label="Cerrar menú"></button></div>
       <div class="offcanvas-body">
       <div class="business-sidebar-label">OPERACIONES</div>
-      {% for endpoint, label, symbol in [('centro_admin','Centro de operaciones','⌂'),('administracion','Productos','▦'),('nuevo_producto','Agregar producto','＋'),('inventario_admin','Inventario','▤'),('administrar_pedidos','Pedidos','▣'),('gestionar_empleados','Empleados','♙'),('administrar_envios','Envíos','↗')] %}
+      {% for endpoint, label, symbol in [('centro_admin','Centro de operaciones','⌂'),('clientes_admin','Clientes','♙'),('reportes_admin','Reportes y asistencia','▤'),('administracion','Productos','▦'),('nuevo_producto','Agregar producto','＋'),('inventario_admin','Inventario','▤'),('administrar_pedidos','Pedidos','▣'),('gestionar_empleados','Empleados','♙'),('administrar_envios','Envíos','↗')] %}
       <a class="business-side-link {% if request.endpoint == endpoint or (endpoint == 'administracion' and request.endpoint == 'editar') %}active{% endif %}" href="{{ url_for(endpoint) }}"><span aria-hidden="true">{{ symbol }}</span>{{ label }}</a>
       {% endfor %}
       <div class="business-sidebar-label mt-4">CUENTA</div>
