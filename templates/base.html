@@ -13,7 +13,7 @@
     <meta name="description"
           content="G&A Sweet Dreams: pastelería y catálogo de postres.">
 
-    <title>{% block titulo %}G&A Sweet Dreams | Pastelería{% endblock %}</title>
+    <title>{% if portal_business %}G&A Business{% else %}{% block titulo %}G&A Sweet Dreams | Pastelería{% endblock %}{% endif %}</title>
 
     <!-- Bootstrap local -->
     <link rel="stylesheet"

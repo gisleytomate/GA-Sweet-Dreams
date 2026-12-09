@@ -57,6 +57,40 @@ def es_business(req):
             or ruta.startswith(('/admin/', '/empleado/', '/editar/', '/eliminar/'))
             or (ruta.startswith('/api/') and req.method != 'GET'))
 
+# Mount each installed portal under a non-overlapping URL namespace.
+# Flask keeps its original routes and authorization checks; SCRIPT_NAME makes
+# url_for generate links and form actions inside the selected portal.
+class PortalMount:
+    prefixes = ('/sweet-app', '/business-app')
+
+    def __init__(self, application):
+        self.application = application
+
+    def __call__(self, environ, start_response):
+        from werkzeug.wrappers import Response
+        path = environ.get('PATH_INFO', '/')
+        method = environ.get('REQUEST_METHOD', 'GET')
+        prefix = next((p for p in self.prefixes if path == p or path.startswith(p + '/')), '')
+        route = path[len(prefix):] or '/' if prefix else path
+        if prefix and route == '/':
+            route = '/business' if prefix == '/business-app' else '/tienda'
+        shared = route.startswith(('/static/', '/api/')) or route == '/service-worker.js'
+        business = (route.rstrip('/') in {'/business', '/login', '/logout', '/admin', '/empleado', '/agregar'}
+                    or route.startswith(('/business/', '/admin/', '/empleado/', '/editar/', '/eliminar/')))
+        target = '/business-app' if business else '/sweet-app'
+        if not shared and prefix != target and (prefix or method in ('GET', 'HEAD')):
+            location = target + quote(route, safe='/')
+            if environ.get('QUERY_STRING'):
+                location += '?' + environ['QUERY_STRING']
+            return Response('', status=307, headers={'Location': location, 'Cache-Control': 'no-store'})(environ, start_response)
+        if prefix:
+            environ = environ.copy()
+            environ['SCRIPT_NAME'] = environ.get('SCRIPT_NAME', '') + prefix
+            environ['PATH_INFO'] = route
+        return self.application(environ, start_response)
+
+app.wsgi_app = PortalMount(app.wsgi_app)
+
 class SesionesSeparadas(SecureCookieSessionInterface):
     def get_cookie_name(self, app):
         return 'ga_business_session' if es_business(request) else 'ga_cliente_session'
