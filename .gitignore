@@ -31,3 +31,7 @@ package-lock.json
 
 # Fotografías cargadas durante las pruebas
 static/uploads/
+
+# Entornos y configuración local
+.venv*/
+.vscode/

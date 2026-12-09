@@ -3,7 +3,7 @@ from flask.sessions import SecureCookieSessionInterface
 from flask import Flask, render_template, request, redirect, url_for, abort, jsonify, session, flash
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
-from bson import ObjectId
+from bson import ObjectId, Binary
 from bson.errors import InvalidId
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
@@ -42,7 +42,7 @@ from urllib.parse import quote
 
 
 # Cargar variables privadas desde el archivo .env
-load_dotenv(override=True)
+load_dotenv(override=False)
 
 app = Flask(__name__)
 app.secret_key = os.environ["SECRET_KEY"]
@@ -68,6 +68,11 @@ app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax',
 def no_cache_cliente(respuesta):
     if request.endpoint != "static":
         respuesta.headers["Cache-Control"] = "no-store"
+    respuesta.headers["X-Content-Type-Options"] = "nosniff"
+    respuesta.headers["X-Frame-Options"] = "DENY"
+    respuesta.headers["Referrer-Policy"] = "same-origin"
+    if app.config["SESSION_COOKIE_SECURE"]:
+        respuesta.headers["Strict-Transport-Security"] = "max-age=31536000"
     return respuesta
 
 @app.context_processor
@@ -107,6 +112,8 @@ def guardar_imagen(archivo):
         archivo.stream.seek(0)
 
         with Image.open(archivo.stream) as imagen:
+            if imagen.width * imagen.height > 16000000:
+                raise ValueError("La fotografía supera el tamaño permitido de 16 megapíxeles.")
             imagen.verify()
 
         archivo.stream.seek(0)
@@ -127,11 +134,11 @@ def guardar_imagen(archivo):
         ruta = os.path.join(app.config["UPLOAD_FOLDER"], nombre)
 
         archivo.stream.seek(0)
-        archivo.save(ruta)
+        fotos_productos.insert_one({"_id": nombre, "contenido": Binary(archivo.stream.read()), "formato": formatos_validos[formato]})
 
         return nombre
 
-    except (UnidentifiedImageError, OSError):
+    except (UnidentifiedImageError, OSError, Image.DecompressionBombError):
         raise ValueError("La fotografía seleccionada no es válida.")
 
 
@@ -227,6 +234,8 @@ def login():
         usuario = request.form.get("usuario", "").strip()
         contrasena = request.form.get("contrasena", "")
 
+        if len(usuario)>254 or len(contrasena)>128:
+            return render_template("login.html", error="Usuario o contraseña demasiado largos.", rol=rol)
         if rol == "empleado":
             empleado = empleados.find_one({"correo": usuario.lower()})
             if empleado and empleado.get("activo") and check_password_hash(empleado["password_hash"], contrasena):
@@ -238,7 +247,7 @@ def login():
         hash_config = ADMIN_PASSWORD_HASH if rol == "admin" else os.environ.get("EMPLEADO_PASSWORD_HASH")
         usuario_valido = (
             usuario_config is not None
-            and hmac.compare_digest(usuario, usuario_config)
+            and hmac.compare_digest(usuario.encode("utf-8"), usuario_config.encode("utf-8"))
         )
 
         contrasena_valida = (
@@ -290,6 +299,18 @@ NOMBRE_BASE_DATOS = os.environ.get(
 base_datos = cliente[NOMBRE_BASE_DATOS]
 
 productos = base_datos["productos"]
+fotos_productos = base_datos["fotos_productos"]
+
+@app.get("/static/uploads/<nombre>")
+def foto_producto(nombre):
+    if not re.fullmatch(r"[a-f0-9]{32}\.(jpg|png|webp)", nombre):
+        abort(404)
+    foto = fotos_productos.find_one({"_id": nombre})
+    if foto:
+        return send_file(BytesIO(foto["contenido"]), mimetype={"jpg":"image/jpeg","png":"image/png","webp":"image/webp"}[foto["formato"]], max_age=86400)
+    from flask import send_from_directory
+    return send_from_directory(app.config["UPLOAD_FOLDER"], nombre)
+
 pedidos = base_datos["pedidos"]
 cuentas_clientes = base_datos["clientes"]
 config_envios = base_datos["configuracion"]
@@ -437,8 +458,8 @@ def validar_producto(datos):
     except InvalidOperation:
         raise ValueError("Ingresa un precio válido.")
 
-    if not precio.is_finite() or precio <= 0:
-        raise ValueError("El precio debe ser mayor que cero.")
+    if not precio.is_finite() or not 0 < precio <= 1000000:
+        raise ValueError("El precio debe ser mayor que cero y no superar $1,000,000.")
 
     if precio.as_tuple().exponent < -2:
         raise ValueError("El precio debe tener máximo dos decimales.")
@@ -1248,7 +1269,7 @@ def finalizar_pedido():
 def pedido_confirmado(id, token):
     try:
         identificador = ObjectId(id)
-    except (ValueError, TypeError):
+    except (InvalidId, ValueError, TypeError):
         abort(404, description="Pedido no encontrado.")
 
     # Buscar el pedido y verificar su código privado
@@ -1301,7 +1322,7 @@ def pedido_confirmado(id, token):
 
 
 def actualizar_vencimiento(pedido):
-    if pedido.get("pase_estado") == "ACTIVO" and pedido["pase_vence"] <= datetime.now(timezone.utc):
+    if pedido.get("pase_estado") == "ACTIVO" and isinstance(pedido.get("pase_vence"), datetime) and pedido["pase_vence"] <= datetime.now(timezone.utc):
         pedidos.update_one({"_id": pedido["_id"], "pase_estado": "ACTIVO"}, {"$set": {"pase_estado": "VENCIDO"}})
         return pedidos.find_one({"_id": pedido["_id"]})
     return pedido
@@ -1847,52 +1868,25 @@ def editar(id):
 @app.route("/eliminar/<id>", methods=["POST"])
 @administrador_requerido
 def eliminar(id):
-    producto = buscar_producto(id)
-
-    # Eliminar primero el producto de MongoDB
-    resultado = productos.delete_one(
-        {"_id": producto["_id"]}
-    )
-
-
-    # Eliminar únicamente si no existen unidades reservadas
-    resultado = productos.delete_one(
-        {
-            "_id": producto["_id"],
-            "reservadas": 0
-        }
-    )
-
-    if resultado.deleted_count != 1:
-        abort(
-            409,
-            description=(
-                "No se puede eliminar este producto porque "
-                "tiene unidades reservadas o su inventario "
-                "necesita revisión."
-            )
-        )
-
-
-        if nombre_imagen:
-            # Solo permitir nombres de archivo, no rutas
-            nombre_seguro = os.path.basename(nombre_imagen)
-
-            if nombre_seguro == nombre_imagen:
-                ruta = os.path.join(
-                    app.config["UPLOAD_FOLDER"],
-                    nombre_seguro
-                )
-
-                # Evitar borrar una imagen usada por otro producto
-                otro_producto = productos.find_one(
-                    {"imagen": nombre_seguro}
-                )
-
-                if not otro_producto and os.path.isfile(ruta):
-                    os.remove(ruta)
-
+    eliminar_producto_seguro(id)
+    flash("Producto eliminado correctamente.", "success")
     return redirect(url_for("administracion"))
+
+
+def eliminar_producto_seguro(id):
+    producto = buscar_producto(id)
+    def operar(tx):
+        # La escritura sobre el producto serializa esta operación con reservas y compras.
+        resultado = productos.delete_one({"_id": producto["_id"], "reservadas": 0}, session=tx)
+        if resultado.deleted_count != 1:
+            raise ValueError("No puedes eliminar un producto con unidades reservadas.")
+        if pedidos.find_one({"estado": {"$in": ["Pendiente", "Aceptado"]}, "productos.producto_id": {"$in": [id, producto["_id"]]}}, session=tx):
+            raise ValueError("El producto pertenece a un pedido activo. Finaliza o cancela el pedido primero.")
+    try:
+        with cliente.start_session() as tx:
+            tx.with_transaction(operar)
+    except ValueError as error:
+        abort(409, description=str(error))
 
 
 
@@ -1924,6 +1918,7 @@ def api_crear():
     except ValueError as error:
         return jsonify({"error": str(error)}), 400
 
+    datos["reservadas"] = 0
     resultado = productos.insert_one(datos)
     datos["_id"] = resultado.inserted_id
 
@@ -1945,10 +1940,12 @@ def api_actualizar(id):
     except ValueError as error:
         return jsonify({"error": str(error)}), 400
 
-    productos.update_one(
-        {"_id": producto["_id"]},
+    resultado = productos.update_one(
+        {"_id": producto["_id"], "reservadas": {"$lte": datos["existencias"]}},
         {"$set": datos}
     )
+    if not resultado.matched_count:
+        abort(409, description="Las existencias no pueden ser menores que las unidades reservadas.")
 
     datos["_id"] = producto["_id"]
     return jsonify(convertir_json(datos))
@@ -1958,8 +1955,7 @@ def api_actualizar(id):
 @app.route("/api/productos/<id>", methods=["DELETE"])
 @administrador_requerido
 def api_eliminar(id):
-    producto = buscar_producto(id)
-    productos.delete_one({"_id": producto["_id"]})
+    eliminar_producto_seguro(id)
 
     return jsonify({"mensaje": "Producto eliminado correctamente."})
 
@@ -1986,8 +1982,10 @@ def error_mongo(error):
 @app.errorhandler(403)
 @app.errorhandler(404)
 @app.errorhandler(409)
+@app.errorhandler(413)
+@app.errorhandler(405)
 def error_peticion(error):
-    mensajes = {400: "La solicitud contiene datos inválidos. Revisa los campos.", 403: "No tienes permiso para esta operación.", 404: "No encontramos el recurso solicitado.", 409: "El estado cambió. Actualiza la página e inténtalo nuevamente."}
+    mensajes = {400: "La solicitud contiene datos inválidos. Revisa los campos.", 403: "No tienes permiso para esta operación.", 404: "No encontramos el recurso solicitado.", 409: "El estado cambió. Actualiza la página e inténtalo nuevamente.", 413: "El archivo o formulario supera el límite de 5 MB.", 405: "Esta operación no admite el método solicitado."}
     from werkzeug.exceptions import default_exceptions
     mensaje = mensajes.get(error.code, error.description) if error.description == default_exceptions[error.code].description else error.description
     if request.path.startswith("/api/"):
@@ -2003,4 +2001,4 @@ def error_peticion(error):
 
 
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000, debug=True)
+    app.run(host="127.0.0.1", port=5000, debug=False)
