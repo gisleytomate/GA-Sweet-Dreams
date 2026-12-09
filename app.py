@@ -20,7 +20,7 @@ import re
 import io
 import base64
 import qrcode
-from flask import send_file
+from flask import send_file, send_from_directory
 
 from reservas_temporales import (
     reservar_producto,
@@ -74,6 +74,13 @@ def no_cache_cliente(respuesta):
     respuesta.headers["Referrer-Policy"] = "same-origin"
     if app.config["SESSION_COOKIE_SECURE"]:
         respuesta.headers["Strict-Transport-Security"] = "max-age=31536000"
+    return respuesta
+
+@app.route('/service-worker.js')
+def pwa_worker():
+    respuesta = send_from_directory(os.path.join(app.static_folder, 'pwa'), 'worker.js', mimetype='application/javascript')
+    respuesta.headers['Service-Worker-Allowed'] = '/'
+    respuesta.headers['Cache-Control'] = 'no-store'
     return respuesta
 
 @app.context_processor

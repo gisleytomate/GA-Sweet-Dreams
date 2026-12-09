@@ -244,3 +244,8 @@ G&A Sweet Dreams integra una aplicación web de pastelería con una base de dato
 El proyecto permite aplicar conocimientos de desarrollo web, bases de datos, validación de existencias, control de versiones y despliegue de aplicaciones en la nube.
 
 La incorporación de reservas temporales y códigos QR amplía las funciones del CRUD original y permite consultar información actualizada de los productos desde diferentes dispositivos.
+## Aplicaciones instalables (PWA)
+- Clientes: `/tienda`; Business: `/business`. Cada portal tiene manifest, identidad e iconos propios; comparten origen, alcance y service worker para conservar las rutas existentes.
+- En Chrome/Edge usar Instalar; en iOS Safari usar Compartir > Añadir a pantalla de inicio. La disponibilidad depende del navegador. HTTPS requerido fuera de localhost.
+- Sin conexión solo se muestra una pantalla informativa pública. No se almacenan páginas privadas, QR, datos de clientes, respuestas API ni pagos en Cache Storage. No hay cola de operaciones offline.
+- Pruebas: instalar ambos portales, abrir cada icono, comprobar sesiones, desconectar y recargar, reconectar, validar cámara y completar un pedido de prueba.

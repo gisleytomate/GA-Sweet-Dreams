@@ -5,7 +5,11 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
 
-    <meta name="theme-color" content="#fff4f7">
+    <meta name="theme-color" content="{{ '#30242b' if portal_business else '#a65d80' }}">
+    {% set pwa_mode = 'business' if portal_business else 'sweet' %}
+    <link rel="manifest" href="{{ url_for('static', filename='pwa/' + pwa_mode + '.webmanifest') }}">
+    <link rel="apple-touch-icon" href="{{ url_for('static', filename='pwa/' + pwa_mode + '-192.png') }}">
+    <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="description"
           content="G&A Sweet Dreams: pastelería y catálogo de postres.">
 
@@ -180,5 +184,9 @@
     <script src="{{ url_for('static', filename='bootstrap/js/bootstrap.bundle.min.js') }}"></script>
 
     <script src="{{ url_for('static', filename='sweet-experience.js') }}" defer></script>
+<aside id="ga-install" style="position:fixed;bottom:16px;right:16px;z-index:1050;max-width:calc(100% - 32px);background:{{ '#30242b' if portal_business else '#fff4f7' }};color:{{ '#f3dfb5' if portal_business else '#71384f' }};padding:12px;border-radius:14px;box-shadow:0 4px 20px #0003" hidden>
+<button type="button" id="ga-install-button" class="btn btn-dorado">Instalar {{ 'G&A Business' if portal_business else 'Sweet Dreams' }}</button>
+<button type="button" id="ga-install-close" class="btn btn-sm" style="color:inherit" aria-label="Cerrar">×</button><p id="ga-install-help" class="small mb-0 mt-2" hidden></p></aside>
+<script src="{{ url_for('static', filename='pwa/install.js') }}" defer></script>
 </body>
 </html>

@@ -1,0 +1,25 @@
+{
+  "id": "/pwa-id-business",
+  "name": "G&A Business",
+  "short_name": "G&A Business",
+  "start_url": "/business",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#30242b",
+  "theme_color": "#30242b",
+  "lang": "es-MX",
+  "icons": [
+    {
+      "src": "/static/pwa/business-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/pwa/business-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
